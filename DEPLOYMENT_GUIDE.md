@@ -116,11 +116,13 @@ You need a running SQL Server instance. The easiest free option is **SQL Server 
 
 Qdrant stores the mathematical "fingerprints" of your documents so the app can find similar text fast.
 
-1. Go to Qdrant's GitHub releases page and download the **Windows binary** (a file named like `qdrant.exe`), **or** download the Qdrant ZIP for Windows.
-2. Create a folder for it, for example `C:\qdrant`, and put `qdrant.exe` inside.
-3. You will start it later in step 10. For now just confirm the file is there.
+1. Open the latest Qdrant release page in your browser: **https://github.com/qdrant/qdrant/releases/latest**
+2. Scroll down to the **Assets** section and click the Windows file named **`qdrant-x86_64-pc-windows-msvc.zip`** to download it. (This is the only Windows download; the other assets are for Linux, macOS, or Docker. There is no standalone `qdrant.exe` to download — it lives inside this ZIP.)
+3. Create a folder named `C:\qdrant`.
+4. Open the downloaded ZIP (in File Explorer, right-click it and choose **Extract All**), then copy the `qdrant.exe` file from inside it into `C:\qdrant`. When you are done you should have the file `C:\qdrant\qdrant.exe`.
+5. That's all for now — confirm `C:\qdrant\qdrant.exe` exists. You will start it later in step 10.2, and the first time it runs it will create a `storage` subfolder next to it where the vectors are kept.
 
-   > Alternative: if you have Docker Desktop you could run Qdrant in a container, but this guide assumes the plain Windows binary so no extra tools are required.
+   > Alternative: if you have Docker Desktop you could instead run Qdrant in a container (`docker run -p 6333:6333 qdrant/qdrant`), but this guide assumes the plain Windows binary above so no extra tools are required.
 
 ### 1.6 Ollama (local AI model runtime)
 
