@@ -1,0 +1,47 @@
+﻿# CI dependency set: the full runtime + test stack MINUS the heavy ML/browser
+# packages (easyocr, FlagEmbedding, playwright). Those are imported lazily and
+# are mocked throughout the test suite, so excluding them keeps CI fast and
+# deterministic. For a complete local/production install use requirements.txt.
+
+# Web framework
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+
+# Settings and validation
+pydantic==2.10.4
+pydantic-settings==2.7.1
+
+# SQL Server (system of record)
+SQLAlchemy==2.0.36
+pyodbc==5.2.0
+alembic==1.14.0
+
+# Vector store (local standalone)
+qdrant-client==1.12.1
+
+# Document parsing (light, exercised by real parser tests)
+PyMuPDF==1.25.1
+python-docx==1.1.2
+python-pptx==1.0.2
+openpyxl==3.1.5
+beautifulsoup4==4.12.3
+lxml==5.3.0
+
+# File monitoring
+watchdog==6.0.0
+
+# Job scheduling (local, in-process)
+APScheduler==3.11.0
+
+# Structured logging
+structlog==24.4.0
+
+# Async utilities and resilience
+tenacity==9.0.0
+
+# Testing and linting
+pytest==8.3.4
+pytest-asyncio==0.25.0
+httpx==0.28.1
+ruff==0.8.4

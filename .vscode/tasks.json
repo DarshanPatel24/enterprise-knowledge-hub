@@ -1,0 +1,50 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "backend: install",
+      "type": "shell",
+      "command": "python -m pip install -r backend/requirements.txt",
+      "problemMatcher": []
+    },
+    {
+      "label": "backend: lint",
+      "type": "shell",
+      "command": "python -m ruff check backend",
+      "problemMatcher": []
+    },
+    {
+      "label": "backend: format",
+      "type": "shell",
+      "command": "python -m black backend",
+      "problemMatcher": []
+    },
+    {
+      "label": "backend: test",
+      "type": "shell",
+      "command": "python -m pytest backend/tests",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "backend: run api",
+      "type": "shell",
+      "command": "python -m uvicorn app.main:app --reload --port 8000",
+      "options": {
+        "cwd": "${workspaceFolder}/backend"
+      },
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "frontend: run streamlit",
+      "type": "shell",
+      "command": "python -m streamlit run streamlit_app.py",
+      "options": {
+        "cwd": "${workspaceFolder}/frontend"
+      },
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}

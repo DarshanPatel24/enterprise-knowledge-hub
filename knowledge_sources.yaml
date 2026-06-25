@@ -1,0 +1,25 @@
+# Offline ingestion sources for the Enterprise Knowledge Hub.
+#
+# This file is read by `python -m scripts.ingest` (run out-of-band, e.g. once a
+# month). It is the single place you edit to control what gets ingested into the
+# knowledge base. The chat API never reads this file.
+#
+# Notes:
+# - `default_classification` is applied to any source that does not override it.
+#   Allowed values: Public, Internal, Confidential, Restricted.
+# - Folder ingestion walks each folder recursively and ingests supported files
+#   (.pdf, .docx, .pptx, .xlsx, .csv, .html, .htm, .png, .jpg, .jpeg, .tiff).
+#   New files are added, changed files replace their previous version, and
+#   unchanged files are skipped. Files removed from a folder are pruned from the
+#   knowledge base (disable with --no-prune).
+# - URL ingestion registers each URL as a crawl source and runs a crawl.
+
+default_classification: Internal
+
+folders:
+  - path: "C:/SharePointSync/IT-Runbooks"
+    # classification: Confidential   # optional per-folder override
+
+urls:
+  - url: "https://intranet.example.com/support/docs"
+    depth: 1

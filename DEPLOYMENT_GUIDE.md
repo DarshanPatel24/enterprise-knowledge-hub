@@ -1,0 +1,533 @@
+# Deployment Guide — Enterprise Knowledge Hub
+
+> **Who is this for?** Anyone who needs to install and run the Enterprise Knowledge Hub on a **Windows** computer **from scratch**, even with zero prior experience. Every step is spelled out. Do not skip any step. Do them in order, top to bottom.
+
+> **What you are building.** A fully local ("local-first") technical-support chatbot. Nothing leaves your machine. Anyone can open it in a browser and ask questions — **there is no login and no user accounts**. The answers are grounded in your own enterprise documents. It has two halves:
+>
+> 1. **The chat application** — what people use every day.
+> 2. **Offline ingestion** — a script you run yourself (now and whenever your documents change) that reads your files and web pages, turns them into searchable "embeddings", and stores them so the chatbot can find them.
+>
+> Five programs run on your own computer:
+>
+> | Part | What it does | Where it listens |
+> |------|--------------|------------------|
+> | **SQL Server** | The "source of truth" database | (SQL Server default port) |
+> | **Qdrant** | Vector search engine | `http://localhost:6333` |
+> | **Ollama** | Local AI model runtime (chat + vision models) | `http://localhost:11434` |
+> | **Backend (FastAPI)** | The brain / chat API | `http://localhost:8000` |
+> | **Frontend (Streamlit)** | The chat website you click on | `http://localhost:8501` |
+>
+> Two AI models do the heavy lifting, and they are **deliberately separate**:
+>
+> | Model | Role | Served by |
+> |-------|------|-----------|
+> | **BGE-M3** (`BAAI/bge-m3`) | Turns text into embeddings (used during ingestion **and** for every question) | Local, downloaded to `models/` |
+> | **Qwen 2.5** (`qwen2.5`) | Writes the chat answers | Ollama |
+> | **Qwen 2.5 VL** (`qwen2.5vl`) | Understands attached screenshots/images | Ollama |
+
+---
+
+## 0. The big picture (read this first)
+
+```mermaid
+flowchart LR
+    subgraph Ingestion["Offline ingestion (you run this script)"]
+        SRC[Your folders + URLs<br/>knowledge_sources.yaml] --> ING[scripts.ingest]
+        ING --> EMB[BGE-M3<br/>embeddings on disk]
+    end
+    ING --> SQL[(SQL Server<br/>system of record)]
+    ING --> QD[(Qdrant<br/>vector store :6333)]
+    User([Anyone in a browser]) -->|asks a question| FE[Frontend<br/>Streamlit :8501]
+    FE -->|HTTP requests| BE[Backend<br/>FastAPI :8000]
+    BE --> SQL
+    BE --> QD
+    BE --> OL[Ollama<br/>qwen2.5 + qwen2.5vl :11434]
+```
+
+You will install the supporting services first (SQL Server, Qdrant, Ollama), then the backend, then load your knowledge into the system with the ingestion script, then start the chat website and verify it works.
+
+**Rough order of the whole guide:**
+
+1. Install prerequisites (Python, Git, ODBC driver, SQL Server, Qdrant, Ollama).
+2. Get the source code.
+3. Create the database.
+4. Set up the backend (virtual environment + dependencies + configuration).
+5. Create the database tables (migrations).
+6. Initialize the vector store (the Qdrant collection).
+7. Download the two AI models.
+8. Tell the system where your knowledge lives (`knowledge_sources.yaml`).
+9. Run ingestion (embed your documents and store them).
+10. Start the chat service (backend + frontend).
+11. Verify everything is healthy.
+
+> **No administrator, no user accounts, no scheduled crawling.** The chatbot is anonymous. Ingestion happens only when *you* run the script in step 9 (you can automate that later — see the [Knowledge & Ingestion Admin Guide](ADMIN_GUIDE.md)).
+
+---
+
+## 1. Install the prerequisites
+
+You only do this section **once** per machine. If something is already installed, skip that item.
+
+### 1.1 Python 3.11 or newer
+
+1. Go to the official Python downloads page (python.org) and download **Python 3.11** (or newer) for Windows.
+2. Run the installer.
+3. **VERY IMPORTANT:** on the first screen, tick the checkbox **"Add python.exe to PATH"** before clicking Install. If you forget this, later commands will not find Python.
+4. Verify: open **PowerShell** (press the Windows key, type `PowerShell`, press Enter) and run:
+
+   ```powershell
+   python --version
+   ```
+
+   You should see something like `Python 3.11.x`. If you see an error, reinstall and make sure you ticked "Add to PATH".
+
+### 1.2 Git (to download the code)
+
+1. Download **Git for Windows** (git-scm.com) and install it with the default options.
+2. Verify:
+
+   ```powershell
+   git --version
+   ```
+
+   > If you already have the project folder on disk, you can skip Git entirely.
+
+### 1.3 Microsoft ODBC Driver 18 for SQL Server
+
+This is the piece that lets Python talk to SQL Server.
+
+1. Search the web for **"ODBC Driver 18 for SQL Server download"** and download it from Microsoft's official site.
+2. Run the installer and accept the defaults.
+3. This driver name must match exactly what the app expects: `ODBC Driver 18 for SQL Server`. (It already matches the default configuration — you do not need to change anything.)
+
+### 1.4 Microsoft SQL Server
+
+You need a running SQL Server instance. The easiest free option is **SQL Server Express** or **SQL Server Developer Edition**.
+
+1. Download **SQL Server Developer** or **Express** edition from Microsoft.
+2. Run the installer and choose the **Basic** installation type.
+3. When it finishes, note the **server name** it gives you. For a default local install this is usually `localhost` (sometimes `localhost\SQLEXPRESS` for Express edition).
+4. (Recommended) Also install **SQL Server Management Studio (SSMS)** — a free graphical tool to run SQL commands. We will use it to create the database in step 3.
+5. This guide uses **Windows authentication** (also called "trusted connection"), which means SQL Server trusts the Windows account you are logged in with. No SQL password is needed. This is already the default in the app configuration.
+
+   > If your server name is **not** `localhost` (for example `localhost\SQLEXPRESS`), write it down — you will put it into the configuration file in step 4.4.
+
+### 1.5 Qdrant (vector search engine)
+
+Qdrant stores the mathematical "fingerprints" of your documents so the app can find similar text fast.
+
+1. Go to Qdrant's GitHub releases page and download the **Windows binary** (a file named like `qdrant.exe`), **or** download the Qdrant ZIP for Windows.
+2. Create a folder for it, for example `C:\qdrant`, and put `qdrant.exe` inside.
+3. You will start it later in step 10. For now just confirm the file is there.
+
+   > Alternative: if you have Docker Desktop you could run Qdrant in a container, but this guide assumes the plain Windows binary so no extra tools are required.
+
+### 1.6 Ollama (local AI model runtime)
+
+1. Go to ollama.com and download **Ollama for Windows**.
+2. Run the installer (defaults are fine).
+3. Verify:
+
+   ```powershell
+   ollama --version
+   ```
+
+We download the actual AI models later in step 7 (they are large files, so we do it once everything else is ready).
+
+---
+
+## 2. Get the source code
+
+Pick a folder where you want the project to live, for example `D:\Octave\AI training`.
+
+```powershell
+cd "D:\Octave\AI training"
+git clone <REPOSITORY_URL> enterprise-knowledge-hub
+cd enterprise-knowledge-hub
+```
+
+> Replace `<REPOSITORY_URL>` with the actual repository address. If you already have the `enterprise-knowledge-hub` folder, just `cd` into it and skip the clone.
+
+From now on, **"the repo root"** means this `enterprise-knowledge-hub` folder. Many commands below depend on which folder you are in, so pay attention to the `cd` lines.
+
+The important files and folders inside the repo root:
+
+```
+enterprise-knowledge-hub/
+├─ backend/                 ← the chat API (Python/FastAPI)
+├─ frontend/                ← the chat website (Python/Streamlit)
+├─ scripts/                 ← setup + ingestion helpers (init Qdrant, ingest, smoke test, SQL schema)
+├─ knowledge_sources.yaml   ← YOU edit this to list your folders and URLs
+├─ data/                    ← working files live here
+├─ docs/                    ← deeper technical docs
+└─ README.md
+```
+
+---
+
+## 3. Create the database
+
+1. Open **SQL Server Management Studio (SSMS)** and connect to your server (server name from step 1.4, authentication = **Windows Authentication**).
+2. Click **New Query** and run:
+
+   ```sql
+   IF DB_ID('EnterpriseKnowledgeHub') IS NULL
+       CREATE DATABASE EnterpriseKnowledgeHub;
+   ```
+
+3. That is all you need for now — an empty database named `EnterpriseKnowledgeHub`. The **tables** are created automatically in step 5.
+
+   > Do not have SSMS? You can also create the database from the command line using `sqlcmd`, but SSMS is the simplest for beginners.
+
+---
+
+## 4. Set up the backend
+
+All commands in this section assume you start from the **repo root**.
+
+### 4.1 Create a Python virtual environment
+
+A "virtual environment" is a private, isolated copy of Python just for this project, so it does not interfere with other Python software on your machine.
+
+```powershell
+cd backend
+python -m venv .venv
+```
+
+This creates a `.venv` folder inside `backend/`.
+
+### 4.2 Activate the virtual environment
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+After this, your PowerShell prompt should start with `(.venv)`. That means the environment is active.
+
+> **If you get a red error about "running scripts is disabled on this system":** Windows is blocking the activation script. Fix it by running this once, then try activating again:
+>
+> ```powershell
+> Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+> ```
+>
+> Alternatively, you can skip activation entirely and call Python directly using its full path: `.\.venv\Scripts\python.exe` instead of `python`. This guide shows both styles.
+
+### 4.3 Install the backend dependencies
+
+```powershell
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+This downloads all the Python libraries the backend needs (FastAPI, SQLAlchemy, Qdrant client, the embeddings library, etc.). It can take several minutes the first time.
+
+Then install the browser engine used by the web crawler:
+
+```powershell
+python -m playwright install
+```
+
+### 4.4 Create your configuration file (`.env`)
+
+The backend reads its settings from a file named `.env`. A template is provided.
+
+1. Still inside the `backend` folder, copy the template:
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+2. Open `backend\.env` in a text editor (Notepad works) and review these key settings:
+
+   | Setting | Default | When to change it |
+   |---------|---------|-------------------|
+   | `SQL_SERVER` | `localhost` | Change if your SQL Server is named differently (e.g. `localhost\SQLEXPRESS`). |
+   | `SQL_DATABASE` | `EnterpriseKnowledgeHub` | Keep, unless you named the database differently in step 3. |
+   | `SQL_DRIVER` | `ODBC Driver 18 for SQL Server` | Keep (matches step 1.3). |
+   | `SQL_TRUSTED_CONNECTION` | `yes` | Keep for Windows authentication. |
+   | `QDRANT_HOST` / `QDRANT_PORT` | `localhost` / `6333` | Keep. |
+   | `QDRANT_COLLECTION` | `enterprise_chunks` | Keep (the vector collection name). |
+   | `OLLAMA_BASE_URL` | `http://localhost:11434` | Keep. |
+   | `OLLAMA_MODEL` | `qwen2.5` | The **chat** model (writes answers). Keep (matches step 7). |
+   | `OLLAMA_VISION_MODEL` | `qwen2.5vl` | The **vision** model (reads attached screenshots). Keep (matches step 7). |
+   | `EMBEDDING_MODEL` | `BAAI/bge-m3` | The **embedding** model. Keep. If you change it, you must also change `EMBEDDING_DIM`, re-initialize Qdrant, and re-ingest everything. |
+   | `EMBEDDING_DIM` | `1024` | Keep (must match the embedding model; BGE-M3 = 1024). |
+   | `CORS_ALLOW_ORIGINS` | `http://localhost:8501` | Keep (this is the frontend's address). |
+   | `SCHEDULER_ENABLED` | `false` | Keep **`false`**. The chatbot does not need background jobs; ingestion is something you run yourself (step 9). |
+
+   For a standard local install, the **defaults work as-is** and you only need to touch `SQL_SERVER` if your server name differs.
+
+   > **Set `SCHEDULER_ENABLED=false`.** The shipped `.env.example` may still say `true` (a leftover from the older platform). This chatbot does not run scheduled crawling or folder monitoring, so leave the scheduler off.
+
+   > **Never commit your real `.env` file to source control.** It is for your machine only.
+
+### 4.5 Create the data folders
+
+The app stores uploaded files and downloaded AI models on disk. Create those folders (from the repo root):
+
+```powershell
+cd ..
+New-Item -ItemType Directory -Force -Path .\data\uploads | Out-Null
+New-Item -ItemType Directory -Force -Path .\models | Out-Null
+```
+
+---
+
+## 5. Create the database tables (migrations)
+
+The app uses **Alembic** to create and update database tables. Run these commands from the **`backend`** folder with the virtual environment active.
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1   # if not already active
+```
+
+1. Generate the initial table definitions from the app's models:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m alembic revision --autogenerate -m "initial schema"
+   ```
+
+2. Apply all migrations to actually create the tables in SQL Server:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m alembic upgrade head
+   ```
+
+   When this finishes without errors, your `EnterpriseKnowledgeHub` database now contains all the required tables (documents, chunks, failed events, etc.).
+
+> **Prefer raw SQL instead?** The repo also ships a plain SQL script that creates every table: `scripts/setup_db.sql`. You can open it in SSMS and run it against the `EnterpriseKnowledgeHub` database as an alternative to Alembic. The Alembic path above is the recommended one because it keeps future schema changes in sync.
+
+> **If `alembic upgrade` fails to connect:** double-check `SQL_SERVER` in your `.env`, that SQL Server is running (open the **Services** app and look for "SQL Server"), and that the database from step 3 exists.
+
+---
+
+## 6. Initialize the vector store (the Qdrant collection)
+
+The chatbot stores the mathematical "fingerprints" of your documents in a Qdrant **collection** called `enterprise_chunks`. Create it once with the helper script.
+
+> **IMPORTANT — how to run the scripts correctly.** The scripts live in the repo-root `scripts/` folder, but they import code from `backend/app`. They only run correctly when you launch them **from the repo root** with the `backend` folder added to Python's path. Use exactly the pattern below.
+
+1. Make sure **Qdrant is running** first. If it is not, start it now in another window (see step 10.2), then continue.
+
+2. Open PowerShell at the **repo root** and point Python at the backend code:
+
+   ```powershell
+   cd "D:\Octave\AI training\enterprise-knowledge-hub"
+   $env:PYTHONPATH = "backend"
+   ```
+
+3. Create the collection:
+
+   ```powershell
+   .\backend\.venv\Scripts\python.exe -m scripts.init_qdrant
+   ```
+
+   This creates the `enterprise_chunks` collection (vector size 1024, cosine distance) and the payload indexes the retrieval engine needs. It is **idempotent** — running it again is safe and will not duplicate anything.
+
+> The repo also ships legacy seed scripts (`seed_roles`, `seed_admin`, `seed_websites`) from the older multi-user platform. **You do not need them** for this anonymous chatbot — skip them.
+
+---
+
+## 7. Download the two AI models
+
+This product uses **two** Ollama models on purpose (see the table in the intro): one writes the answers, one reads attached screenshots. Pull both once:
+
+```powershell
+ollama pull qwen2.5
+ollama pull qwen2.5vl
+```
+
+- `qwen2.5` is the **chat** model and must match `OLLAMA_MODEL` in your `.env`.
+- `qwen2.5vl` is the **vision** model and must match `OLLAMA_VISION_MODEL` in your `.env`.
+
+These downloads are several gigabytes each, so they can take a while the first time.
+
+> The **embeddings** model (`BAAI/bge-m3`) is not pulled through Ollama. It downloads automatically (about 2 GB) the first time you run ingestion or ask a question, and is cached into the `models/` folder. The very first run after a fresh install may pause for a minute while this happens — that is normal.
+
+---
+
+## 8. Tell the system where your knowledge lives (`knowledge_sources.yaml`)
+
+The chatbot can only answer from documents you have ingested. You declare those sources in one editable file at the repo root: **`knowledge_sources.yaml`**. Open it in a text editor.
+
+```yaml
+# The classification label applied to content when a source does not set its own.
+default_classification: Internal
+
+# Local folders to ingest. Each folder is scanned recursively.
+folders:
+  - path: "C:/SharePointSync/IT-Runbooks"
+    # classification: Confidential   # optional per-folder override
+
+  - path: "D:/KnowledgeBase/Policies"
+
+# Web pages to ingest. Each URL is crawled up to the given link depth.
+urls:
+  - url: "https://intranet.example.com/support/docs"
+    depth: 1
+```
+
+**How to assign multiple sources:**
+
+- **Folders (file paths):** add one `- path: "..."` entry per folder under `folders:`. Use forward slashes (`C:/...`) to avoid backslash escaping. Every supported file inside the folder (and its subfolders) is ingested. Supported file types:
+
+  `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.csv`, `.html`, `.htm`, `.png`, `.jpg`, `.jpeg`, `.tiff`
+
+- **Web pages (URLs):** add one `- url: "..."` entry per page under `urls:`. `depth: 1` ingests just that page; a higher depth follows links that many hops deep (stay small to start).
+
+- **Classification (optional):** `default_classification` labels everything unless a folder sets its own `classification:`. Valid values are `Public`, `Internal`, `Confidential`, `Restricted`. In this anonymous chatbot, classification is just a **metadata label stored with each chunk** — it does **not** gate who can see what (there are no users).
+
+> Tip: start with **one small folder** so your first ingestion is quick, then add more sources and re-run.
+
+---
+
+## 9. Run ingestion (embed your documents and store them)
+
+This is the step that reads your sources, splits them into chunks, creates embeddings with **BGE-M3**, and writes them into SQL Server + Qdrant. Run it now, and re-run it whenever your documents change.
+
+You still need the repo-root PowerShell with `$env:PYTHONPATH = "backend"` from step 6. Make sure **SQL Server and Qdrant are running**.
+
+1. **Preview first (no changes written).** A dry run shows you exactly what would be ingested, replaced, or pruned:
+
+   ```powershell
+   .\backend\.venv\Scripts\python.exe -m scripts.ingest --dry-run
+   ```
+
+2. **Run it for real:**
+
+   ```powershell
+   .\backend\.venv\Scripts\python.exe -m scripts.ingest
+   ```
+
+   When it finishes it prints a summary like:
+
+   ```
+   12 new | 0 replaced | 0 skipped | 0 pruned | 1 urls | 0 failed
+   ```
+
+   - **new** — files ingested for the first time.
+   - **replaced** — files that changed since last time (the old version is removed and re-ingested, so nothing piles up).
+   - **skipped** — unchanged files (nothing to do).
+   - **pruned** — documents removed because the file no longer exists on disk.
+   - **urls** — web pages crawled and ingested.
+   - **failed** — files that could not be processed (check the log output).
+
+**Useful options:**
+
+| Command | What it does |
+|---------|--------------|
+| `... -m scripts.ingest --dry-run` | Preview only; writes nothing. |
+| `... -m scripts.ingest` | Full ingest with replace-on-change **and** pruning of deleted files. |
+| `... -m scripts.ingest --no-prune` | Ingest new/changed files but **keep** documents whose files were removed. |
+| `... -m scripts.ingest --config path\to\other.yaml` | Use a different manifest file. |
+
+> The first real run will pause briefly while BGE-M3 downloads (see step 7). After that, ingestion is the only thing you re-run when your knowledge changes — the chat service does not need restarting. For automating this on a schedule, see the [Knowledge & Ingestion Admin Guide](ADMIN_GUIDE.md).
+
+---
+
+## 10. Start the chat service
+
+With your knowledge ingested, start the programs people will actually use. The simplest approach is to open a **separate PowerShell window** for each so you can watch their logs. Start them in this order. (SQL Server, Qdrant, and Ollama also need to be running — they were covered above; confirm they are up.)
+
+### 10.1 Start SQL Server
+
+SQL Server normally runs automatically as a Windows service after installation. To confirm it is running: press Windows key, type **Services**, open the Services app, find **SQL Server (MSSQLSERVER)** (or **SQL Server (SQLEXPRESS)**), and make sure its status is **Running**. If not, right-click it and choose **Start**.
+
+### 10.2 Start Qdrant — *Window 1*
+
+```powershell
+cd C:\qdrant
+.\qdrant.exe
+```
+
+Leave this window open. Qdrant is healthy when it prints that it is listening on `6333`. You can confirm in a browser by visiting `http://localhost:6333/` (you should get a small JSON/text response).
+
+### 10.3 Start Ollama — *Window 2*
+
+```powershell
+ollama serve
+```
+
+Leave this window open. (On some Windows installs Ollama already runs in the background after install; if `ollama serve` says the address is already in use, that means it is already running and you can close this window.)
+
+### 10.4 Start the backend (FastAPI) — *Window 3*
+
+```powershell
+cd "D:\Octave\AI training\enterprise-knowledge-hub\backend"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Leave this window open. When you see a line like `Uvicorn running on http://0.0.0.0:8000`, the backend is up.
+
+### 10.5 Start the frontend (Streamlit) — *Window 4*
+
+The frontend has its **own** small set of dependencies. The first time only, install them:
+
+```powershell
+cd "D:\Octave\AI training\enterprise-knowledge-hub\frontend"
+python -m pip install -r requirements.txt
+```
+
+Then start it:
+
+```powershell
+python -m streamlit run streamlit_app.py
+```
+
+Streamlit will open your browser automatically at `http://localhost:8501`. If it does not open, type that address into your browser yourself.
+
+> The frontend can run with the same Python you used for the backend, or its own virtual environment — either is fine. It only needs `streamlit` and `httpx`.
+
+---
+
+## 11. Verify everything works
+
+1. **Stack smoke test (recommended).** From the **repo root** with `$env:PYTHONPATH = "backend"` set, run the built-in checker. It verifies SQL Server, Qdrant, both Ollama models, and the BGE-M3 embeddings in one go:
+
+   ```powershell
+   .\backend\.venv\Scripts\python.exe -m scripts.smoke_test
+   ```
+
+   A healthy stack prints `5/5 checks passed`.
+
+2. **Backend health check.** In a browser, visit:
+
+   ```
+   http://localhost:8000/api/v1/health/detail
+   ```
+
+   You should get a JSON response that includes a `dependencies` section listing `sql_server` and `qdrant`. If both report healthy, your core stack is wired correctly. (A simpler `http://localhost:8000/health` is also available and always returns OK if the API process is up.)
+
+3. **Open the chat website.** Go to `http://localhost:8501`. There is **no login** — anyone can use it, and the app opens directly into the chat window. If your backend is not on the default address, set the `API_BASE_URL` environment variable (default `http://localhost:8000`) before launching Streamlit.
+
+4. **Ask a question.** Type a question about a document you ingested in step 9 and send it. You should get an answer with a **Citations** expander and a **Confidence** score. You can also attach a screenshot (PNG/JPG) and ask about it. If nothing relevant was ingested yet, you will see the exact message *"I could not find this information in the enterprise knowledge base."* — add the source to `knowledge_sources.yaml`, re-run ingestion (step 9), and try again.
+
+If all four checks pass, your deployment is complete.
+
+---
+
+## 12. Troubleshooting (deployment)
+
+| Symptom | Likely cause | What to do |
+|---------|--------------|------------|
+| `python` not recognized | Python not on PATH | Reinstall Python and tick "Add to PATH" (step 1.1). |
+| Activation script blocked | PowerShell execution policy | Run `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned`, or use the full `.\.venv\Scripts\python.exe` path. |
+| `alembic upgrade` cannot connect | SQL Server not running / wrong `SQL_SERVER` | Start the SQL Server service; fix `SQL_SERVER` in `.env`; confirm the database exists. |
+| ODBC / driver error | ODBC Driver 18 missing | Install it (step 1.3); confirm `SQL_DRIVER` in `.env` matches its name exactly. |
+| `No module named scripts.ingest` (or `scripts.init_qdrant`) | Ran the script from the wrong folder | Run from the **repo root** with `$env:PYTHONPATH = "backend"` (steps 6 and 9). |
+| `init_qdrant` or `ingest` fails to reach Qdrant | Qdrant not running | Start `qdrant.exe` first (step 10.2), then re-run the script. |
+| Health detail shows qdrant unhealthy | Qdrant not started or wrong port | Confirm Qdrant is listening on `6333`; check `QDRANT_*` in `.env`. |
+| Chat always returns the "could not find" message | Models not pulled, or nothing ingested yet | Run `ollama pull qwen2.5` and `ollama pull qwen2.5vl`; add a source to `knowledge_sources.yaml` and run `scripts.ingest`. |
+| Ingestion `failed` count > 0 | Unsupported/corrupt file, or a URL that would not load | Check the log lines for the file/URL; confirm the extension is supported; lower URL `depth`. |
+| First ingest or first question hangs ~1 minute | BGE-M3 embeddings model downloading | This is normal on first use; it caches into `models/`. |
+| Attaching a screenshot does nothing useful | Vision model missing | Run `ollama pull qwen2.5vl`; confirm `OLLAMA_VISION_MODEL=qwen2.5vl` in `.env`. |
+
+---
+
+## 13. Where to go next
+
+- **People asking questions** should read the [Chat User Guide](USER_GUIDE.md).
+- **Whoever curates the knowledge** (editing `knowledge_sources.yaml`, running ingestion, changing the AI models) should read the [Knowledge & Ingestion Admin Guide](ADMIN_GUIDE.md).
+- For a full reference of every feature, endpoint, setting, and FAQ, see the [Help Guide](HELP_GUIDE.md).
+- Deeper technical/architecture docs live in the [`docs/`](docs/) folder.
