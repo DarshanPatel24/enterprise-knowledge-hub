@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     sql_database: str = "EnterpriseKnowledgeHub"
     sql_driver: str = "ODBC Driver 18 for SQL Server"
     sql_trusted_connection: str = "yes"
+    sql_user: str = ""
+    sql_password: str = ""
     sql_encrypt: str = "yes"
     sql_trust_server_certificate: str = "yes"
 
@@ -102,7 +104,9 @@ class Settings(BaseSettings):
     def sqlalchemy_url(self) -> str:
         """Build a SQLAlchemy connection URL for SQL Server via pyodbc.
 
-        Uses Windows integrated authentication when trusted connection is set.
+        Uses Windows integrated authentication when ``sql_trusted_connection`` is
+        ``yes``; otherwise falls back to SQL Server authentication using
+        ``sql_user`` and ``sql_password``.
         """
         from urllib.parse import quote_plus
 
@@ -115,6 +119,14 @@ class Settings(BaseSettings):
         ]
         if self.sql_trusted_connection.lower() == "yes":
             odbc_parts.append("Trusted_Connection=yes")
+        else:
+            if not self.sql_user or not self.sql_password:
+                raise ValueError(
+                    "SQL authentication requires both SQL_USER and SQL_PASSWORD "
+                    "when SQL_TRUSTED_CONNECTION is not 'yes'."
+                )
+            odbc_parts.append(f"UID={self.sql_user}")
+            odbc_parts.append(f"PWD={self.sql_password}")
         odbc_str = ";".join(odbc_parts)
         return f"mssql+pyodbc:///?odbc_connect={quote_plus(odbc_str)}"
 

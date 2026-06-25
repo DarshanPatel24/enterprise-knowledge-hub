@@ -246,7 +246,9 @@ The backend reads its settings from a file named `.env`. A template is provided.
    | `SQL_SERVER` | `localhost` | Change if your SQL Server is named differently (e.g. `localhost\SQLEXPRESS`). |
    | `SQL_DATABASE` | `EnterpriseKnowledgeHub` | Keep, unless you named the database differently in step 3. |
    | `SQL_DRIVER` | `ODBC Driver 18 for SQL Server` | Keep (matches step 1.3). |
-   | `SQL_TRUSTED_CONNECTION` | `yes` | Keep for Windows authentication. |
+   | `SQL_TRUSTED_CONNECTION` | `yes` | Keep `yes` for **Windows authentication**. Set to `no` to use **SQL Server authentication** (then fill in `SQL_USER` and `SQL_PASSWORD` below). |
+   | `SQL_USER` | *(empty)* | Only used when `SQL_TRUSTED_CONNECTION=no`. The SQL login name (e.g. `sa` or a dedicated app login). |
+   | `SQL_PASSWORD` | *(empty)* | Only used when `SQL_TRUSTED_CONNECTION=no`. The SQL login's password. Keep this file private; never commit it. |
    | `QDRANT_HOST` / `QDRANT_PORT` | `localhost` / `6333` | Keep. |
    | `QDRANT_COLLECTION` | `enterprise_chunks` | Keep (the vector collection name). |
    | `OLLAMA_BASE_URL` | `http://localhost:11434` | Keep. |
@@ -277,30 +279,36 @@ New-Item -ItemType Directory -Force -Path .\models | Out-Null
 
 ## 5. Create the database tables (migrations)
 
-The app uses **Alembic** to create and update database tables. Run these commands from the **`backend`** folder with the virtual environment active.
+The app uses **Alembic** to create and update database tables. The migration files already ship with the repo, so you only need to **apply** them — you do **not** generate any. Run from the **`backend`** folder with the virtual environment active.
 
 ```powershell
 cd backend
 .\.venv\Scripts\Activate.ps1   # if not already active
 ```
 
-1. Generate the initial table definitions from the app's models:
-
-   ```powershell
-   .\.venv\Scripts\python.exe -m alembic revision --autogenerate -m "initial schema"
-   ```
-
-2. Apply all migrations to actually create the tables in SQL Server:
+1. Apply all migrations to create the tables in SQL Server:
 
    ```powershell
    .\.venv\Scripts\python.exe -m alembic upgrade head
    ```
 
-   When this finishes without errors, your `EnterpriseKnowledgeHub` database now contains all the required tables (documents, chunks, failed events, etc.).
+   You should see it run `0001_initial_schema` and then `0002_add_failed_events`. When it finishes without errors, your `EnterpriseKnowledgeHub` database now contains all the required tables (documents, chunks, failed events, etc.).
+
+2. (Optional) Confirm the database is at the latest migration:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m alembic current
+   ```
+
+   It should report `0002_add_failed_events (head)`.
+
+> **Do NOT run `alembic revision --autogenerate`.** That command is only for developers who change the ORM models to create a *new* migration, and it requires the database to already be at `head`. Running it on a fresh database fails with `Target database is not up to date`. For deploying, `upgrade head` is the only command you need.
 
 > **Prefer raw SQL instead?** The repo also ships a plain SQL script that creates every table: `scripts/setup_db.sql`. You can open it in SSMS and run it against the `EnterpriseKnowledgeHub` database as an alternative to Alembic. The Alembic path above is the recommended one because it keeps future schema changes in sync.
 
-> **If `alembic upgrade` fails to connect:** double-check `SQL_SERVER` in your `.env`, that SQL Server is running (open the **Services** app and look for "SQL Server"), and that the database from step 3 exists.
+> **If `alembic upgrade` fails with `Login failed for user '...'`:** the app fell back to Windows authentication because credentials are missing or `.env` was not created. Confirm `backend\.env` exists (step 4.4) and, if you use **SQL Server authentication**, that `SQL_TRUSTED_CONNECTION=no` with valid `SQL_USER`/`SQL_PASSWORD`. The SQL login must exist on the server (Mixed Mode auth enabled) and have access to the database.
+
+> **If `alembic upgrade` fails to connect at all:** double-check `SQL_SERVER` in your `.env`, that SQL Server is running (open the **Services** app and look for "SQL Server"), and that the database from step 3 exists.
 
 ---
 
@@ -308,18 +316,30 @@ cd backend
 
 The chatbot stores the mathematical "fingerprints" of your documents in a Qdrant **collection** called `enterprise_chunks`. Create it once with the helper script.
 
+> **IMPORTANT — Qdrant must be running first.** This script connects to Qdrant on `localhost:6333`. If Qdrant is not running you will get `[WinError 10061] No connection could be made because the target machine actively refused it`. Start Qdrant in a **separate PowerShell window** and leave it running:
+>
+> ```powershell
+> C:\qdrant\qdrant.exe
+> ```
+>
+> Wait until it prints that it is listening on `6333`. Confirm it is reachable (in any window):
+>
+> ```powershell
+> curl http://localhost:6333/
+> ```
+>
+> You should get a small JSON/text response. If you get a connection error instead, Qdrant did not start or crashed — check its window for errors before continuing.
+
 > **IMPORTANT — how to run the scripts correctly.** The scripts live in the repo-root `scripts/` folder, but they import code from `backend/app`. They only run correctly when you launch them **from the repo root** with the `backend` folder added to Python's path. Use exactly the pattern below.
 
-1. Make sure **Qdrant is running** first. If it is not, start it now in another window (see step 10.2), then continue.
-
-2. Open PowerShell at the **repo root** and point Python at the backend code:
+1. With Qdrant running (above), open a **new** PowerShell window at the **repo root** and point Python at the backend code:
 
    ```powershell
    cd "D:\Octave\AI training\enterprise-knowledge-hub"
    $env:PYTHONPATH = "backend"
    ```
 
-3. Create the collection:
+2. Create the collection:
 
    ```powershell
    .\backend\.venv\Scripts\python.exe -m scripts.init_qdrant
@@ -515,10 +535,13 @@ If all four checks pass, your deployment is complete.
 |---------|--------------|------------|
 | `python` not recognized | Python not on PATH | Reinstall Python and tick "Add to PATH" (step 1.1). |
 | Activation script blocked | PowerShell execution policy | Run `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned`, or use the full `.\.venv\Scripts\python.exe` path. |
+| `Target database is not up to date` | Ran `alembic revision --autogenerate` on a fresh DB | Don't run autogenerate. Just run `alembic upgrade head` (step 5). |
+| `Login failed for user 'DOMAIN\\you'` (error 18456) | `.env` missing or set to Windows auth, but your Windows account has no SQL login | Create `backend\.env` (step 4.4). For SQL auth set `SQL_TRUSTED_CONNECTION=no` with valid `SQL_USER`/`SQL_PASSWORD`; ensure Mixed Mode auth is enabled and the login can access the DB. |
 | `alembic upgrade` cannot connect | SQL Server not running / wrong `SQL_SERVER` | Start the SQL Server service; fix `SQL_SERVER` in `.env`; confirm the database exists. |
 | ODBC / driver error | ODBC Driver 18 missing | Install it (step 1.3); confirm `SQL_DRIVER` in `.env` matches its name exactly. |
 | `No module named scripts.ingest` (or `scripts.init_qdrant`) | Ran the script from the wrong folder | Run from the **repo root** with `$env:PYTHONPATH = "backend"` (steps 6 and 9). |
 | `init_qdrant` or `ingest` fails to reach Qdrant | Qdrant not running | Start `qdrant.exe` first (step 10.2), then re-run the script. |
+| `[WinError 10061] ... target machine actively refused it` | Qdrant not started, crashed, or wrong host/port | Start `C:\qdrant\qdrant.exe` and leave it running; verify with `curl http://localhost:6333/`; check `QDRANT_HOST`/`QDRANT_PORT` in `.env`. |
 | Health detail shows qdrant unhealthy | Qdrant not started or wrong port | Confirm Qdrant is listening on `6333`; check `QDRANT_*` in `.env`. |
 | Chat always returns the "could not find" message | Models not pulled, or nothing ingested yet | Run `ollama pull qwen2.5` and `ollama pull qwen2.5vl`; add a source to `knowledge_sources.yaml` and run `scripts.ingest`. |
 | Ingestion `failed` count > 0 | Unsupported/corrupt file, or a URL that would not load | Check the log lines for the file/URL; confirm the extension is supported; lower URL `depth`. |

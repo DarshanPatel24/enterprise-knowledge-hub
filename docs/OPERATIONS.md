@@ -33,6 +33,8 @@ overridden by environment variables or a `.env` file. Key settings:
 | `sql_database` | `EnterpriseKnowledgeHub` |
 | `sql_driver` | `ODBC Driver 18 for SQL Server` |
 | `sql_trusted_connection` | `yes` |
+| `sql_user` | `` (empty; used when `sql_trusted_connection=no`) |
+| `sql_password` | `` (empty; used when `sql_trusted_connection=no`) |
 | `sql_encrypt` | `yes` |
 | `sql_trust_server_certificate` | `yes` |
 

@@ -158,7 +158,9 @@ Settings are read from environment variables (case-insensitive). Defaults shown.
 | `SQL_SERVER` | `localhost` | Server name/host. |
 | `SQL_DATABASE` | `EnterpriseKnowledgeHub` | Database name. |
 | `SQL_DRIVER` | `ODBC Driver 18 for SQL Server` | ODBC driver (must match installed). |
-| `SQL_TRUSTED_CONNECTION` | `yes` | Windows integrated auth. |
+| `SQL_TRUSTED_CONNECTION` | `yes` | `yes` = Windows integrated auth; `no` = SQL Server auth (uses `SQL_USER`/`SQL_PASSWORD`). |
+| `SQL_USER` | *(empty)* | SQL login name; used only when `SQL_TRUSTED_CONNECTION=no`. |
+| `SQL_PASSWORD` | *(empty)* | SQL login password; used only when `SQL_TRUSTED_CONNECTION=no`. |
 | `SQL_ENCRYPT` | `yes` | TLS for the SQL connection. |
 | `SQL_TRUST_SERVER_CERTIFICATE` | `yes` | Trust self-signed certs (local/dev). |
 
