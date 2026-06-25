@@ -7,12 +7,18 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
-from app.core.exceptions import InfrastructureError
+from app.core.exceptions import InfrastructureError, ValidationError
 from app.services.generation.ollama_client import OllamaClient
 
 
 def _client() -> OllamaClient:
     return OllamaClient(base_url="http://localhost:11434/", model="qwen2.5")
+
+
+def _http_status_error(status_code: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("POST", "http://localhost:11434/api/generate")
+    response = httpx.Response(status_code, request=request)
+    return httpx.HTTPStatusError("error", request=request, response=response)
 
 
 def test_complete_posts_and_returns_response_field() -> None:
@@ -38,6 +44,55 @@ def test_complete_raises_infrastructure_error_on_http_error() -> None:
     ):
         with pytest.raises(InfrastructureError):
             _client().complete("prompt")
+
+
+def test_complete_sends_keep_alive() -> None:
+    response = MagicMock()
+    response.json.return_value = {"response": "ok"}
+    response.raise_for_status.return_value = None
+
+    client = OllamaClient(
+        base_url="http://localhost:11434/", model="qwen2.5", keep_alive="15m"
+    )
+    with patch(
+        "app.services.generation.ollama_client.httpx.post", return_value=response
+    ) as post:
+        client.complete("prompt text")
+
+    assert post.call_args.kwargs["json"]["keep_alive"] == "15m"
+
+
+def test_complete_does_not_retry_on_4xx() -> None:
+    response = MagicMock()
+    response.raise_for_status.side_effect = _http_status_error(400)
+
+    with patch(
+        "app.services.generation.ollama_client.httpx.post", return_value=response
+    ) as post:
+        with pytest.raises(ValidationError):
+            _client().complete("prompt")
+
+    # A 4xx is a permanent client error: it must be attempted exactly once.
+    assert post.call_count == 1
+
+
+def test_complete_retries_on_5xx() -> None:
+    response = MagicMock()
+    response.raise_for_status.side_effect = _http_status_error(503)
+
+    client = OllamaClient(
+        base_url="http://localhost:11434/",
+        model="qwen2.5",
+        max_retry_attempts=2,
+        retry_base_delay=0.0,
+    )
+    with patch(
+        "app.services.generation.ollama_client.httpx.post", return_value=response
+    ) as post:
+        with pytest.raises(InfrastructureError):
+            client.complete("prompt")
+
+    assert post.call_count == 2
 
 
 def test_health_check_true_on_200() -> None:

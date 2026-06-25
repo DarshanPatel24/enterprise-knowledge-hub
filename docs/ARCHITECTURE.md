@@ -85,7 +85,10 @@ code:
   `CrawlOrchestrator`. Driven by the offline `scripts.ingest` tool.
 - **retrieval**: `HybridSearchService`, `Reranker`, `ContextBuilder`.
 - **generation**: `ChatGenerator` / `AnswerGenerator`, `OllamaClient`,
-  `PromptTemplate`.
+  `PromptTemplate`. `PromptTemplate` accepts configurable system prompts
+  (env-driven) while always appending the non-overridable no-evidence fallback
+  directive; `OllamaClient` sends a generation `options` block (temperature,
+  top_p, top_k, num_predict, repeat_penalty, seed).
 - **security**: `RBACService`, `AuditService` — present in the codebase but
   **not on the anonymous chat path** (the chat flow passes no principal and
   applies no retrieval filter). They support offline/operational use.
@@ -144,11 +147,52 @@ mandated fallback verbatim when no evidence exists:
 
 > I could not find this information in the enterprise knowledge base.
 
+### Generation configuration
+
+Generation behaviour is configurable without code changes, via `Settings`
+(`app/config.py`) wired through `app/dependencies.py`:
+
+- **System prompts.** `LLM_SYSTEM_PROMPT_RAG` and `LLM_SYSTEM_PROMPT_CHAT`
+  override the built-in personas for grounded and conversational answers. An
+  empty value falls back to the built-in default. `PromptTemplate` always
+  appends the mandatory no-evidence fallback directive after the configured
+  prompt, so the no-hallucination contract **cannot** be removed by
+  customization.
+- **Sampling parameters.** `LLM_TEMPERATURE`, `LLM_TOP_P`, `LLM_TOP_K`,
+  `LLM_NUM_PREDICT`, `LLM_REPEAT_PENALTY`, and `LLM_SEED` are assembled into the
+  Ollama request `options` block by `OllamaClient`. The default temperature of
+  `0.1` biases the model toward factual, repeatable answers suited to grounded
+  RAG.
+- **Model residency / latency.** `OLLAMA_KEEP_ALIVE` (default `30m`, `-1` keeps
+  the model loaded indefinitely) is sent as the request `keep_alive` field so a
+  model stays resident between requests. This avoids the dominant latency cost —
+  loading a model into memory — on every call after the first. Operators can
+  measure cold vs steady-state latency with `scripts.benchmark_ollama`.
+
+### Model adaptation roadmap
+
+The system supports progressive levels of model adaptation:
+
+- **Tier 1 — Prompt + parameters (implemented).** Env-driven system prompts and
+  sampling options, applied at runtime. No model rebuild required.
+- **Tier 2 — Baked Ollama model (implemented).** `scripts.create_modelfile`
+  emits an Ollama `Modelfile` (`FROM` / `SYSTEM` / `PARAMETER`) from the current
+  settings, which operators can `ollama create` into a named model. Runtime
+  Tier 1 settings still layer on top.
+- **Tier 3 — Fine-tuning (out of current scope).** LoRA/QLoRA adapter training
+  (e.g. Unsloth/Axolotl) on labeled enterprise Q&A, exported to GGUF and loaded
+  via an `ADAPTER` Modelfile. This requires curated training data and GPU
+  resources and is intentionally not part of the current local-first build.
+
 ## Resilience
 
 - **Retry with backoff** (`app/core/retry.py`): transient infrastructure calls
   (Ollama generation, Qdrant upsert/search) retry with exponential backoff and
   jitter, controlled by `max_retry_attempts` and `retry_base_delay_seconds`.
+  `OllamaClient` distinguishes failure classes so retries are spent only where
+  they help: an Ollama **4xx** (e.g. a rejected/invalid image) raises
+  `ValidationError` → HTTP 400 and is **not** retried, while connection errors,
+  timeouts, and **5xx** raise `InfrastructureError` → HTTP 503 and are retried.
 - **Dead-letter** (`FailedEvents`): folder ingestion and crawl events that
   exhaust retries are persisted for operator inspection and resolution.
 - **Metrics** (`app/core/metrics.py`): a thread-safe in-process

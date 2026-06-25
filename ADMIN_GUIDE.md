@@ -210,6 +210,7 @@ The product uses **two** Ollama models plus a local embedding model. They are co
 | Chat answers | `OLLAMA_MODEL` | `qwen2.5` | Ollama |
 | Reading attached screenshots | `OLLAMA_VISION_MODEL` | `qwen2.5vl` | Ollama |
 | Ollama address | `OLLAMA_BASE_URL` | `http://localhost:11434` | — |
+| How long a model stays loaded | `OLLAMA_KEEP_ALIVE` | `30m` | Ollama |
 
 ### 8.1 Changing the chat or vision model
 
@@ -245,6 +246,91 @@ The embedding model determines the vectors stored in Qdrant. If you change it, t
 
 > Mismatched `EMBEDDING_DIM` and collection size cause vector upserts/search to fail. Keep them in lock-step.
 
+### 8.3 Tuning answer style (temperature and system prompt)
+
+You can change *how* answers read — their tone, length tendency, and how factual/creative they are — without changing the model or re-ingesting anything. These are runtime generation settings in `backend\.env`.
+
+1. Open `backend\.env` (and the copy in the repo root if you keep one).
+2. Set any of the following, then **restart the backend**:
+
+   ```ini
+   # Lower = more factual and repeatable; higher = more varied wording
+   LLM_TEMPERATURE=0.1
+   # Override the persona/instructions for document-grounded answers (blank = built-in default)
+   LLM_SYSTEM_PROMPT_RAG=
+   # Override the persona/instructions for conversational answers (blank = built-in default)
+   LLM_SYSTEM_PROMPT_CHAT=
+   ```
+
+The full set of generation parameters:
+
+| Setting | Default | Safe range | When to change |
+|---------|---------|-----------|----------------|
+| `LLM_TEMPERATURE` | `0.1` | `0.0`–`0.7` | Raise slightly for more natural phrasing; keep low for strict, factual support answers. |
+| `LLM_TOP_P` | `0.9` | `0.5`–`1.0` | Lower to make wording more focused/conservative. |
+| `LLM_TOP_K` | `40` | `20`–`100` | Rarely needs changing; lower = more deterministic. |
+| `LLM_NUM_PREDICT` | `2048` | `512`–`4096` | Raise if answers get cut off; lower to cap length and latency. |
+| `LLM_REPEAT_PENALTY` | `1.1` | `1.0`–`1.3` | Raise if answers repeat themselves. |
+| `LLM_SEED` | `-1` | any integer | Set a fixed value for reproducible answers when evaluating quality. |
+| `LLM_SYSTEM_PROMPT_RAG` | *(empty)* | — | Customize the assistant's persona/rules for grounded answers. |
+| `LLM_SYSTEM_PROMPT_CHAT` | *(empty)* | — | Customize the assistant's persona/rules for conversational answers. |
+
+> **Guardrail:** the mandatory *"if the evidence is absent, say you could not find it"* instruction is always appended automatically and **cannot** be removed via a custom system prompt. This preserves the no-hallucination contract.
+
+No re-ingestion is needed for any of these — they only affect answer generation.
+
+### 8.4 Baking defaults into a custom Ollama model (optional)
+
+If you want your tuned system prompt and parameters to live inside a named Ollama model (instead of `.env`), you can generate an Ollama `Modelfile` from the current settings:
+
+1. Generate the Modelfile from your current configuration:
+
+   ```powershell
+   .\backend\.venv\Scripts\python.exe -m scripts.create_modelfile
+   ```
+
+2. Build the model in Ollama using the printed command, e.g.:
+
+   ```powershell
+   ollama create enterprise-assistant -f Modelfile
+   ```
+
+3. Point the app at it (`OLLAMA_MODEL=enterprise-assistant` in `backend\.env`) and restart the backend.
+
+The runtime `.env` settings still apply on top of the baked model, so you can keep iterating without rebuilding. This step is optional — the `.env` approach in §8.3 is sufficient for most deployments.
+
+### 8.5 Speeding up responses (latency)
+
+The biggest cause of a slow reply is **Ollama loading a model into memory**. The
+first question after the backend (or Ollama) has been idle pays the full load
+cost — a few seconds for the chat model, longer for the larger vision model.
+Alternating between text and image questions can also force a reload if both
+models do not fit in memory at once.
+
+Levers, in order of impact:
+
+| Lever | Where | Effect |
+|-------|-------|--------|
+| `OLLAMA_KEEP_ALIVE` | `backend\.env` | How long a model stays resident after a request. Default `30m`; set `-1` to keep it loaded indefinitely. Higher = fewer reloads, more memory held. |
+| Warm-up request | After startup | Ask one throwaway question (and attach a small image once) so both models load before real users arrive. |
+| `OLLAMA_MAX_LOADED_MODELS=2` | Ollama **server** environment | Lets the chat and vision models stay resident together, avoiding reloads when users switch between text and screenshots. Needs enough RAM/VRAM. |
+| GPU offload | Ollama host | A supported GPU is the single largest speed-up for generation. |
+| `LLM_NUM_PREDICT` | `backend\.env` (§8.3) | Lowering the max output tokens caps worst-case length and tail latency. |
+
+To measure real latency on your hardware (it separates the one-off model-load
+cost from steady-state speed), run the benchmark from the repo root:
+
+```powershell
+$env:PYTHONPATH = "backend"
+.\backend\.venv\Scripts\python.exe -m scripts.benchmark_ollama          # chat model
+.\backend\.venv\Scripts\python.exe -m scripts.benchmark_ollama --vision # add the image path
+```
+
+> **Invalid images fail fast.** If an attached image is corrupt or unsupported,
+> Ollama rejects it and the chatbot now surfaces a clear *"Ollama rejected the
+> request…"* message immediately instead of retrying. Re-take the screenshot as
+> a standard PNG/JPG and try again.
+
 ---
 
 ## 9. Verifying the stack
@@ -277,6 +363,8 @@ Common causes and fixes:
 | A URL fails to ingest | Page did not load within the timeout, or blocked the crawler | Lower `depth`; confirm the URL loads in a browser; adjust `CRAWLER_TIMEOUT_MS`. |
 | Everything `skipped`, nothing new | Files unchanged since last run | Expected — edit a file or add a source to see changes. |
 | Counts look right but chat says "could not find" | Question doesn't match ingested content, or backend not restarted after first ingest | Confirm the relevant source is in the YAML and ingested; rephrase the question. |
+| First question after idle is slow | Ollama is loading the model into memory | Expected on the first call; keep models resident with `OLLAMA_KEEP_ALIVE` and send a warm-up question after startup (§8.5). |
+| Chat shows "Ollama rejected the request…" after attaching an image | The image is corrupt, empty, or an unsupported format | Re-capture the screenshot as a standard PNG/JPG and resend; the error now appears immediately without retries (§8.5). |
 | `init_qdrant`/`ingest` cannot reach Qdrant | Qdrant not running | Start Qdrant, then re-run. |
 
 Persistent processing failures are also recorded internally as **failed events** (a dead-letter log) for later inspection by operators; see [docs/OPERATIONS.md](docs/OPERATIONS.md).
@@ -289,6 +377,8 @@ Persistent processing failures are also recorded internally as **failed events**
 - **Remove a knowledge area.** Delete its entry from the YAML and (for folders) the files from disk, then run `scripts.ingest` so pruning removes the stale documents. If you only removed the YAML entry but kept the files, use a full ingest without `--no-prune` after deleting the files, or remove the documents in a controlled cleanup.
 - **Refresh after editing documents.** Just re-run `scripts.ingest`; changed files are detected and replaced.
 - **Move to a better answer model.** `ollama pull` the new model, update `OLLAMA_MODEL`, restart the backend (§8.1).
+- **Make answers more factual or change the tone.** Adjust `LLM_TEMPERATURE` and/or `LLM_SYSTEM_PROMPT_CHAT`, then restart the backend (§8.3). No re-ingest needed.
+- **Make responses faster.** Keep models resident with `OLLAMA_KEEP_ALIVE`, warm up after startup, and (if RAM allows) set `OLLAMA_MAX_LOADED_MODELS=2` on the Ollama server (§8.5).
 - **Switch embedding model.** Follow the full re-index procedure (§8.2).
 
 ---

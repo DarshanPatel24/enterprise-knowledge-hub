@@ -56,6 +56,8 @@ The assistant tailors the **shape** of its answer to what you asked:
 - **A problem, error, or "how do I…" question** → you get a **numbered, step-by-step procedure**, grouped under short headings, with commands shown in code blocks. Great for fixing things.
 - **An informational question** ("what is…", "where is…") → you get a **short, direct answer** (a paragraph or a few bullets), without invented steps.
 
+> The exact tone and format of answers can be adjusted by your administrator, so the wording may look a little different from these examples. The assistant still only answers from your approved documents.
+
 **Tips for better answers**
 
 - Be specific. "How do I reset the PASOTI service after a failed deploy?" beats "fix service".
@@ -121,7 +123,13 @@ No. Everything runs on local servers in your environment. Nothing is sent to the
 Because no ingested document supported an answer. The chatbot never makes things up. The source may not be loaded yet — ask whoever manages the knowledge.
 
 **Why does an answer look incomplete or slightly off?**
-Answers are only as good as the ingested documents and how well your question matches them. Check the **Citations** to see what it used, and try rephrasing with more specific terms.
+Answers are only as good as the ingested documents and how well your question matches them. Check the **Citations** to see what it used, and try rephrasing with more specific terms. (An administrator can also adjust the assistant's answer style and detail level — see the [Admin Guide](ADMIN_GUIDE.md) §8.3.)
+
+**Why was the very first answer slow?**
+The first question after the system has been idle takes a little longer while the local AI model loads into memory. Follow-up questions are much faster. If responses are consistently slow, let your administrator know (they can tune this — see the [Admin Guide](ADMIN_GUIDE.md) §8.5).
+
+**It said "Ollama rejected the request" after I attached an image — what now?**
+The image could not be read (it may be corrupt, empty, or an unusual format). Re-take the screenshot and attach it as a normal PNG or JPG, then ask again.
 
 **Can I trust the answer?**
 Use the citations. Every claim should trace back to a cited source you can open and read.

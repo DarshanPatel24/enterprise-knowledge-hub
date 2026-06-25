@@ -236,6 +236,16 @@ def get_ollama_client(settings: Settings = Depends(get_app_settings)) -> OllamaC
         timeout_seconds=settings.ollama_timeout_seconds,
         max_retry_attempts=settings.max_retry_attempts,
         retry_base_delay=settings.retry_base_delay_seconds,
+<<<<<<< HEAD
+        temperature=settings.llm_temperature,
+        top_p=settings.llm_top_p,
+        top_k=settings.llm_top_k,
+        num_predict=settings.llm_num_predict,
+        repeat_penalty=settings.llm_repeat_penalty,
+        seed=settings.llm_seed,
+        keep_alive=settings.ollama_keep_alive,
+=======
+>>>>>>> parent of 6ef4cb3 (updated the temperature, top P and top K parameter related configuration)
     )
 
 
@@ -249,6 +259,16 @@ def get_vision_ollama_client(
         timeout_seconds=settings.ollama_timeout_seconds,
         max_retry_attempts=settings.max_retry_attempts,
         retry_base_delay=settings.retry_base_delay_seconds,
+<<<<<<< HEAD
+        temperature=settings.llm_temperature,
+        top_p=settings.llm_top_p,
+        top_k=settings.llm_top_k,
+        num_predict=settings.llm_num_predict,
+        repeat_penalty=settings.llm_repeat_penalty,
+        seed=settings.llm_seed,
+        keep_alive=settings.ollama_keep_alive,
+=======
+>>>>>>> parent of 6ef4cb3 (updated the temperature, top P and top K parameter related configuration)
     )
 
 

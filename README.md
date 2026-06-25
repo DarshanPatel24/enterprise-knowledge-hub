@@ -74,3 +74,6 @@ New here? Follow the [Deployment Guide](DEPLOYMENT_GUIDE.md) end to end. In shor
 - **Anonymous:** no login and no user accounts. The chatbot is open to whoever can reach it on your network.
 - **Grounded:** answers come only from retrieved enterprise context, always with sources. When there is no evidence, the system replies exactly: *"I could not find this information in the enterprise knowledge base."*
 - **Offline ingestion:** knowledge is added deliberately by running the ingestion script — there is no automatic crawling. Re-running ingestion replaces changed documents and prunes deleted ones, so the index never bloats.
+- **Configurable generation:** the assistant's system prompt and sampling parameters (temperature, top-p, etc.) are tunable via `.env`, with an optional baked Ollama model — while the no-evidence fallback guardrail is always enforced. See the [Admin Guide](ADMIN_GUIDE.md) §8.3.
+- **Responsive & resilient:** models are kept resident between questions (`OLLAMA_KEEP_ALIVE`) to avoid slow reloads, and an invalid image fails fast with a clear message instead of retrying. Measure latency on your hardware with `scripts.benchmark_ollama`. See the [Admin Guide](ADMIN_GUIDE.md) §8.5.
+

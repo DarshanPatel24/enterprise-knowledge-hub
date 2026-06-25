@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5"
     ollama_vision_model: str = "qwen2.5vl"
+    # How long Ollama keeps a model resident after a request (e.g. "30m",
+    # "-1" to keep loaded indefinitely). Avoids costly model reloads between
+    # requests, the dominant source of chat latency on shared hardware.
+    ollama_keep_alive: str = "30m"
 
     # CORS
     cors_allow_origins: str = "http://localhost:8501"

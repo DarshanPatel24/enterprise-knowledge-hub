@@ -49,7 +49,10 @@ regardless of label.
 ## Multimodal Input Safety
 
 - Image input is accepted as base64-encoded data in the request body and decoded
-  at the boundary; malformed or oversized payloads are rejected by validation.
+  at the boundary; malformed images are rejected immediately (Ollama returns a
+  `400`, surfaced as a validation error without retries) and oversized payloads
+  are rejected by a server-side length bound on `image_b64` (~9.5 MB decoded),
+  independent of the frontend resize.
 - The frontend resizes images to ≤1280px and re-encodes to PNG before sending,
   limiting payload size and normalizing format.
 - Images are processed locally by `qwen2.5vl` via Ollama and are never
@@ -62,7 +65,7 @@ regardless of label.
 
 - All inputs are validated at system boundaries (API request models, ingestion,
   crawler) using Pydantic schemas, including length bounds on `message`,
-  `history`, and `top_k`.
+  `history`, `top_k`, and the base64 `image_b64` payload.
 - **Parameterized SQL only** — queries are built with SQLAlchemy expressions;
   no string concatenation of SQL.
 - Crawler and tool output is treated as **untrusted input**.
@@ -94,7 +97,7 @@ include secrets or full document contents.
 | Risk | Mitigation |
 |------|------------|
 | A01 Broken Access Control | No per-user access control by design (anonymous); exposure controlled at the network boundary; only intentionally-shareable content is ingested. |
-| A02 Cryptographic Failures | Encrypted SQL connections (`sql_encrypt=yes`); no secrets in logs. |
+| A02 Cryptographic Failures | Encrypted SQL connections (`sql_encrypt=yes`); no secrets in logs. Note: `sql_trust_server_certificate=yes` is a local-deployment default that skips certificate validation — set it to `no` with a trusted certificate when SQL Server is remote. |
 | A03 Injection | Parameterized SQL; boundary validation; untrusted crawler/image input. |
 | A04 Insecure Design | Clean architecture; mandated grounding/fallback; local-only models. |
 | A05 Security Misconfiguration | Centralized typed config; explicit CORS origins; bind to trusted interfaces. |

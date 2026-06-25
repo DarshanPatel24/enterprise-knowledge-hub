@@ -343,6 +343,74 @@ existing Qdrant + SQL hybrid pipeline. Existing pages and endpoints untouched.
 
 ---
 
+## Sprint 10: LLM Generation Configurability — DONE
+### Goal
+Make answer generation tunable without code changes: env-driven system prompts and
+sampling parameters, plus an optional baked Ollama model. The mandatory no-evidence
+fallback directive stays non-overridable, preserving the grounding contract.
+
+### Stories
+- S10-1: Add `llm_*` generation settings (temperature, top_p, top_k, num_predict, repeat_penalty, seed, system prompts) to config. (Phase 10A)
+- S10-2: Make `PromptTemplate` accept configurable system prompts and always append the non-overridable fallback directive. (Phase 10A)
+- S10-3: Build a generation `options` block in `OllamaClient` for both `complete()` and `complete_multimodal()`. (Phase 10A)
+- S10-4: Wire settings through `dependencies.py`; add `LLM_*` to `.env.example`. (Phase 10A)
+- S10-5: Add `scripts.create_modelfile` to bake the system prompt + parameters into an Ollama `Modelfile`. (Phase 10B)
+- S10-6: Extend unit tests for configurable prompts, fallback enforcement, and the options payload. (Phase 10C)
+- S10-7: Document the feature across all guideline and `docs/` references. (Phase 10D)
+
+### Delivered
+- `backend/app/config.py` — 8 `llm_*` settings
+- `backend/app/services/generation/prompt_template.py` — configurable prompts + non-overridable fallback
+- `backend/app/services/generation/ollama_client.py` — generation `options` block
+- `backend/app/dependencies.py` — settings wired into clients + prompt template
+- `backend/.env.example` — `LLM_*` options
+- `scripts/create_modelfile.py` (new)
+- Extended unit tests: `test_prompt_template.py`, `test_chat_prompt_template.py`, `test_ollama_client.py`, `test_ollama_client_multimodal.py`
+- Docs: `HELP_GUIDE.md`, `ADMIN_GUIDE.md` (§8.3/§8.4), `DEPLOYMENT_GUIDE.md`, `USER_GUIDE.md`, `README.md`, `docs/ARCHITECTURE.md`, `docs/OPERATIONS.md`, `docs/DEVELOPMENT_WORKFLOW.md`
+
+### Exit Criteria
+1. All existing tests continue to pass. ✅
+2. New/extended assertions pass (configurable prompts, fallback always appended, options sent). ✅
+3. `LLM_*` settings change generation behaviour on backend restart with no re-ingest. ✅
+4. `scripts.create_modelfile` produces a valid Ollama `Modelfile`. ✅
+5. No-evidence fallback string remains enforced regardless of custom prompts. ✅
+6. Documentation updated across all guideline and `docs/` references. ✅
+
+---
+
+## Sprint 11: Ollama Latency & Reliability — DONE
+### Goal
+Remove the two felt pain points with local generation: perceived slowness (model
+reloads on every call) and a confusing error when an invalid image is attached.
+Keep models resident, fail fast on client errors, and give operators a way to
+measure real latency.
+
+### Stories
+- S11-1: Add `ollama_keep_alive` setting (default `30m`) and send it as the request `keep_alive` field in `complete()` and `complete_multimodal()`. (Phase 11A)
+- S11-2: Refactor `OllamaClient` to a shared `_generate()` and classify failures — Ollama **4xx** → `ValidationError` (HTTP 400, **not** retried); connection/timeout/**5xx** → `InfrastructureError` (HTTP 503, retried). (Phase 11A)
+- S11-3: Wire `ollama_keep_alive` through `dependencies.py` (both clients); add `OLLAMA_KEEP_ALIVE` to `.env.example`. (Phase 11A)
+- S11-4: Add `scripts.benchmark_ollama` to measure cold model-load vs steady-state p50/p95 (text and `--vision`). (Phase 11B)
+- S11-5: Add unit tests for keep_alive payload, no-retry-on-4xx, and retry-on-5xx. (Phase 11C)
+- S11-6: Document latency tuning + fast-fail behaviour across all guideline and `docs/` references. (Phase 11D)
+
+### Delivered
+- `backend/app/config.py` — `ollama_keep_alive`
+- `backend/app/services/generation/ollama_client.py` — shared `_generate()`, 4xx/5xx classification, `keep_alive` payload
+- `backend/app/dependencies.py` — `keep_alive` wired into both clients
+- `backend/.env.example` — `OLLAMA_KEEP_ALIVE`
+- `scripts/benchmark_ollama.py` (new)
+- Extended unit tests: `test_ollama_client.py` (`test_complete_sends_keep_alive`, `test_complete_does_not_retry_on_4xx`, `test_complete_retries_on_5xx`)
+- Docs: `HELP_GUIDE.md`, `ADMIN_GUIDE.md` (§8.5 + scenarios/troubleshooting), `DEPLOYMENT_GUIDE.md`, `USER_GUIDE.md`, `README.md`, `docs/ARCHITECTURE.md`, `docs/OPERATIONS.md`, `docs/DEVELOPMENT_WORKFLOW.md`
+
+### Exit Criteria
+1. All existing tests continue to pass. ✅
+2. `keep_alive` is sent on every Ollama request and configurable via `.env`. ✅
+3. A rejected image fails in a single attempt with an actionable HTTP 400; transient 5xx/timeouts still retry. ✅
+4. `scripts.benchmark_ollama` runs and separates warm-up from steady-state. ✅
+5. Documentation updated across all guideline and `docs/` references. ✅
+
+---
+
 ## Operational Completion (Post-Sprint 9) — DONE
 ### Goal
 Close the remaining operational gaps so the product is deployable end to end with
@@ -393,7 +461,9 @@ S5-1, S5-2, S5-3, S5-4, S5-5,
 S6-1, S6-2, S6-3, S6-4,
 S7-1, S7-2, S7-3, S7-4,
 Sprint 8: B-01 through B-13,
-Sprint 9: S9-1 through S9-6
+Sprint 9: S9-1 through S9-6,
+Sprint 10: S10-1 through S10-7,
+Sprint 11: S11-1 through S11-6
 
 ### In Progress
 None

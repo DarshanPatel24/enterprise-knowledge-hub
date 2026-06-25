@@ -262,6 +262,9 @@ The backend reads its settings from a file named `.env`. A template is provided.
    | `OLLAMA_BASE_URL` | `http://localhost:11434` | Keep. |
    | `OLLAMA_MODEL` | `qwen2.5` | The **chat** model (writes answers). Keep (matches step 7). |
    | `OLLAMA_VISION_MODEL` | `qwen2.5vl` | The **vision** model (reads attached screenshots). Keep (matches step 7). |
+   | `OLLAMA_KEEP_ALIVE` | `30m` | How long Ollama keeps a model loaded after a request (`-1` = keep loaded indefinitely). Higher values avoid slow model reloads between questions. See [Admin Guide](ADMIN_GUIDE.md) §8.5. |
+   | `LLM_TEMPERATURE` | `0.1` | Keep. Lower = more factual/repeatable answers. One of several `LLM_*` generation settings. |
+   | `LLM_*` (system prompt & sampling) | *(tuned defaults)* | **Advanced.** The `LLM_SYSTEM_PROMPT_*` and other `LLM_*` sampling settings control answer persona and style. Defaults are tuned for grounded RAG — leave as-is unless tuning. See [Admin Guide](ADMIN_GUIDE.md) §8.3. |
    | `EMBEDDING_MODEL` | `BAAI/bge-m3` | The **embedding** model. Keep. If you change it, you must also change `EMBEDDING_DIM`, re-initialize Qdrant, and re-ingest everything. |
    | `EMBEDDING_DIM` | `1024` | Keep (must match the embedding model; BGE-M3 = 1024). |
    | `CORS_ALLOW_ORIGINS` | `http://localhost:8501` | Keep (this is the frontend's address). |
@@ -620,6 +623,8 @@ If all four checks pass, your deployment is complete.
 | First ingest or first question hangs ~1 minute | BGE-M3 embeddings model downloading | This is normal on first use; it caches into `models/`. |
 | `yaml.scanner.ScannerError: found unknown escape character` | Windows path with backslashes in `knowledge_sources.yaml` | Use forward slashes (`D:/Octave/...`), single quotes (`'D:\Octave\...'`), or double backslashes (`"D:\\Octave\\..."`) in your folder paths (step 8). |
 | Attaching a screenshot does nothing useful | Vision model missing | Run `ollama pull qwen2.5vl`; confirm `OLLAMA_VISION_MODEL=qwen2.5vl` in `.env`. |
+| First question after startup/idle is slow | Ollama is loading the model into memory (one-off cost) | Normal on the first call. Keep models resident with `OLLAMA_KEEP_ALIVE` (default `30m`, `-1` = always) and send a warm-up question after startup; see [Admin Guide](ADMIN_GUIDE.md) §8.5. |
+| Chat shows "Ollama rejected the request…" after attaching an image | The image is corrupt, empty, or an unsupported format | Re-capture as a standard PNG/JPG and resend; the error is surfaced immediately (no retries). |
 
 ---
 

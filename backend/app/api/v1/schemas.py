@@ -159,6 +159,10 @@ class ChatRequest(BaseModel):
     history: list[ChatMessage] = Field(default_factory=list, max_length=20)
     image_b64: str | None = Field(
         default=None,
+        # ~9.5 MB decoded. The anonymous chat API is network-reachable, so this
+        # bound is enforced server-side (not just by the frontend resize) to
+        # cap request memory and reject oversized payloads at the boundary.
+        max_length=12_800_000,
         description="Base64-encoded screenshot (no data-URI prefix).",
     )
     top_k: int = Field(default=10, ge=1, le=50)

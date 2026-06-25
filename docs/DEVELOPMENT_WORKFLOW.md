@@ -50,6 +50,15 @@ all implementation work.
 6. Test: VS Code task "backend: test".
 7. Refresh the knowledge index (offline): from the repo root with
    `$env:PYTHONPATH = "backend"`, run `python -m scripts.ingest`.
+8. Bake a tuned system prompt + generation parameters into an Ollama model
+   (optional): from the repo root with `$env:PYTHONPATH = "backend"`, run
+   `python -m scripts.create_modelfile`, then `ollama create` the printed model.
+   Generation settings (`LLM_*`) live in `.env`; see the Admin Guide §8.3.
+9. Benchmark generation latency (optional): from the repo root with
+   `$env:PYTHONPATH = "backend"`, run `python -m scripts.benchmark_ollama`
+   (add `--vision` for the image path). It reports the one-off model-load cost
+   versus steady-state p50/p95. Keep models resident with `OLLAMA_KEEP_ALIVE`;
+   see the Admin Guide §8.5.
 
 ## Definition of Done
 1. Code is typed, linted, and unit-tested.

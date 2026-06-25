@@ -670,3 +670,111 @@ The existing `qwen2.5` model and `POST /api/v1/search` endpoint are **not change
 8. `GET /api/v1/health/detail` still returns healthy.
 9. Existing Search, Documents, Admin, Audit pages unaffected.
 
+---
+
+## 21) Sprint 10 — LLM Generation Configurability (COMPLETE)
+
+Make answer generation tunable without code changes: configurable system prompts
+and sampling parameters via `.env`, plus an optional baked Ollama model. The
+mandatory no-evidence fallback directive remains non-overridable, preserving the
+grounding contract.
+
+### Phase 10A — Backend: Config + Prompt Template + Ollama Options
+
+- `backend/app/config.py` — add generation settings after `ollama_vision_model`:
+  `llm_temperature` (0.1), `llm_top_p` (0.9), `llm_top_k` (40),
+  `llm_num_predict` (2048), `llm_repeat_penalty` (1.1), `llm_seed` (-1),
+  `llm_system_prompt_rag` (""), `llm_system_prompt_chat` ("").
+- `backend/app/services/generation/prompt_template.py` — separate the
+  non-overridable `_FALLBACK_DIRECTIVE`; accept `system_prompt_rag` /
+  `system_prompt_chat` (empty = built-in default) and always append the fallback;
+  expose `rag_system_prompt` / `chat_system_prompt` properties.
+- `backend/app/services/generation/ollama_client.py` — build a generation
+  `options` block (temperature, top_p, top_k, num_predict, repeat_penalty, seed)
+  and include it in both `complete()` and `complete_multimodal()` payloads.
+- `backend/app/dependencies.py` — wire the new settings into `get_ollama_client()`,
+  `get_vision_ollama_client()`, and `get_prompt_template()`.
+- `backend/.env.example` — add the `LLM_*` generation options.
+
+### Phase 10B — Modelfile Generator
+
+- `scripts/create_modelfile.py` — **new**. Reads settings, emits an Ollama
+  `Modelfile` (`FROM` / `SYSTEM` / `PARAMETER`) and prints the
+  `ollama create enterprise-assistant -f Modelfile` command (does not auto-run).
+
+### Phase 10C — Tests
+
+- Extend `tests/unit/test_prompt_template.py`, `test_chat_prompt_template.py`,
+  `test_ollama_client.py`, `test_ollama_client_multimodal.py` to assert the
+  configurable system prompts, the always-appended fallback directive, and the
+  `options` block in request payloads.
+
+### Phase 10D — Documentation
+
+- Settings reference, admin how-to (§8.3 tuning, §8.4 baked model), deployment
+  env review, end-user note, architecture (generation configuration + model
+  adaptation roadmap), and operations runbook updated across `HELP_GUIDE.md`,
+  `ADMIN_GUIDE.md`, `DEPLOYMENT_GUIDE.md`, `USER_GUIDE.md`, `README.md`,
+  `docs/ARCHITECTURE.md`, `docs/OPERATIONS.md`, `docs/DEVELOPMENT_WORKFLOW.md`,
+  and `docs/SPRINT_BOARD.md`.
+
+### Files Changed / Created
+
+| File | Change |
+|------|--------|
+| `backend/app/config.py` | Add 8 `llm_*` generation settings |
+| `backend/app/services/generation/prompt_template.py` | Configurable system prompts + non-overridable fallback |
+| `backend/app/services/generation/ollama_client.py` | Generation `options` block on both completions |
+| `backend/app/dependencies.py` | Wire settings into clients + prompt template |
+| `backend/.env.example` | Add `LLM_*` options |
+| `scripts/create_modelfile.py` | **New** — Modelfile generator |
+| `tests/unit/test_prompt_template.py` | Extend |
+| `tests/unit/test_chat_prompt_template.py` | Extend |
+| `tests/unit/test_ollama_client.py` | Extend |
+| `tests/unit/test_ollama_client_multimodal.py` | Extend |
+
+### Exit Criteria
+1. All existing tests continue to pass.
+2. New/extended assertions pass (configurable prompts, fallback always appended, options block sent).
+3. `LLM_*` settings change generation behaviour on backend restart with no re-ingest.
+4. `scripts.create_modelfile` produces a valid Ollama `Modelfile`.
+5. No-evidence fallback string remains enforced regardless of custom prompts.
+6. Documentation updated across all guideline and `docs/` references.
+
+## 22) Sprint 11 — Ollama Latency & Reliability (COMPLETE)
+
+Address the two felt pain points with local generation: perceived slowness and a
+confusing error when an invalid image is attached. The work keeps models
+resident, fails fast on client errors, and adds a benchmark to measure real
+latency — all local-first, no infrastructure changes.
+
+### Changes
+- `backend/app/config.py` — new `ollama_keep_alive` setting (default `30m`).
+- `backend/app/services/generation/ollama_client.py` — refactored to a shared
+  `_generate()`; sends `keep_alive` on every request and builds the `options`
+  block once. Failure classification: Ollama **4xx** (e.g. a rejected/invalid
+  image) → `ValidationError` (HTTP 400, **not** retried); connection errors,
+  timeouts, and **5xx** → `InfrastructureError` (HTTP 503, retried with backoff).
+- `backend/app/dependencies.py` — `keep_alive` wired into the chat and vision
+  clients.
+- `backend/.env.example` — `OLLAMA_KEEP_ALIVE`.
+- `scripts/benchmark_ollama.py` — **new**. Measures cold model-load vs
+  steady-state p50/p95 for the chat model and (with `--vision`) the image path.
+
+### Files
+| File | Type |
+|------|------|
+| `backend/app/config.py` | `ollama_keep_alive` setting |
+| `backend/app/services/generation/ollama_client.py` | Shared `_generate()`, keep_alive, 4xx/5xx classification |
+| `backend/app/dependencies.py` | Wire keep_alive into both clients |
+| `backend/.env.example` | `OLLAMA_KEEP_ALIVE` |
+| `scripts/benchmark_ollama.py` | **New** — latency benchmark |
+| `tests/unit/test_ollama_client.py` | Extend (keep_alive, no-retry-4xx, retry-5xx) |
+
+### Exit Criteria
+1. All existing tests continue to pass.
+2. `keep_alive` is sent on every Ollama request and configurable via `.env`.
+3. A rejected image fails in a single attempt with an actionable HTTP 400; transient 5xx/timeouts still retry.
+4. `scripts.benchmark_ollama` runs and separates warm-up from steady-state latency.
+5. Documentation updated across all guideline and `docs/` references.
+

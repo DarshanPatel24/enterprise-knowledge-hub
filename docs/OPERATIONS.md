@@ -59,7 +59,20 @@ overridden by environment variables or a `.env` file. Key settings:
 | `ollama_base_url` | `http://localhost:11434` |
 | `ollama_model` | `qwen2.5` (chat) |
 | `ollama_vision_model` | `qwen2.5vl` (image input) |
+| `ollama_keep_alive` | `30m` (model resident time; `-1` keeps it loaded) |
 | `ollama_timeout_seconds` | `120` |
+
+### LLM generation options
+| Setting | Default | Operational guidance |
+|---------|---------|----------------------|
+| `llm_temperature` | `0.1` | Higher = more varied wording, lower = more factual/repeatable. Keep low for grounded support answers. |
+| `llm_top_p` | `0.9` | Nucleus sampling cutoff; lower narrows token choices. |
+| `llm_top_k` | `40` | Top-K sampling bound; lower = more deterministic. |
+| `llm_num_predict` | `2048` | Max output tokens. Raising it increases worst-case latency; lower it to cap answer length. |
+| `llm_repeat_penalty` | `1.1` | Raise to suppress repetition. |
+| `llm_seed` | `-1` | `-1` = random per call. Pin to a fixed integer for reproducible evaluation runs. |
+| `llm_system_prompt_rag` | *(empty)* | Override grounded-answer system prompt; empty = built-in default. Fallback directive always appended. |
+| `llm_system_prompt_chat` | *(empty)* | Override conversational system prompt; empty = built-in default. Fallback directive always appended. |
 
 ### Retrieval
 | Setting | Default |
@@ -103,6 +116,40 @@ pip install -e .
 
 Database schema is managed by Alembic migrations under
 `app/data/sql/migrations/`.
+
+### Tuning generation / baking a custom model
+
+Answer style is controlled by the `llm_*` settings above and takes effect on
+backend restart — no re-ingestion is required. To persist a tuned system prompt
+and parameters into a named Ollama model, generate a `Modelfile` from the
+current configuration and build it:
+
+```powershell
+$env:PYTHONPATH = "backend"
+python -m scripts.create_modelfile          # writes Modelfile + prints the build command
+ollama create enterprise-assistant -f Modelfile
+```
+
+Then set `OLLAMA_MODEL=enterprise-assistant` and restart the backend. Runtime
+`llm_*` settings still layer on top of the baked model. See the
+[Knowledge & Ingestion Admin Guide](../ADMIN_GUIDE.md) §8.3–§8.4.
+
+### Latency: model load and reloads
+
+The dominant source of slow responses is Ollama loading a model into memory.
+The first request after idle pays the full load cost (seconds for the chat
+model, tens of seconds for the vision model). Alternating text and image
+requests can also force repeated reloads if both models do not fit in memory.
+Mitigations:
+
+- `ollama_keep_alive` (default `30m`, `-1` keeps loaded indefinitely) keeps a
+  model resident between requests so only the first request pays the load cost.
+- Run a warm-up request after startup to pre-load the model.
+- Benchmark real latency with `python -m scripts.benchmark_ollama` (add
+  `--vision` to include the image path); it separates warm-up from steady-state.
+- Invalid images are rejected by Ollama with a 400 and surfaced immediately as a
+  validation error (no retries), so a bad attachment fails fast and clearly.
+
 
 ## Offline Ingestion (primary operational task)
 

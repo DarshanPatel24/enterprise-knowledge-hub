@@ -185,7 +185,25 @@ Settings are read from environment variables (case-insensitive). Defaults shown.
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama endpoint. |
 | `OLLAMA_MODEL` | `qwen2.5` | Chat (answer) model. |
 | `OLLAMA_VISION_MODEL` | `qwen2.5vl` | Vision (image) model. |
+| `OLLAMA_KEEP_ALIVE` | `30m` | How long Ollama keeps a model loaded after a request (`-1` = keep loaded indefinitely). Longer values avoid slow model reloads between questions. |
 | `OLLAMA_TIMEOUT_SECONDS` | `120` | Request timeout. |
+
+### LLM generation options
+
+These control *how* the model writes answers. The defaults are tuned for grounded, factual support answers; leave them as-is unless you have a reason to change them.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `LLM_TEMPERATURE` | `0.1` | Randomness/creativity. Low = factual and repeatable; higher = more varied wording. |
+| `LLM_TOP_P` | `0.9` | Nucleus sampling cutoff. Lower = more focused token choices. |
+| `LLM_TOP_K` | `40` | Limits sampling to the top-K tokens. |
+| `LLM_NUM_PREDICT` | `2048` | Maximum tokens the model may generate in one answer. |
+| `LLM_REPEAT_PENALTY` | `1.1` | Discourages repeating the same phrases. |
+| `LLM_SEED` | `-1` | `-1` = random each call. Set a fixed integer for reproducible answers (useful for evaluation). |
+| `LLM_SYSTEM_PROMPT_RAG` | *(empty)* | Override the system prompt used for document-grounded answers. Empty = built-in default. |
+| `LLM_SYSTEM_PROMPT_CHAT` | *(empty)* | Override the system prompt used for conversational answers. Empty = built-in default. |
+
+> The mandatory *"if the evidence is absent, say you could not find it"* guardrail is always appended automatically and **cannot** be overridden by these prompts. See the [Admin Guide](ADMIN_GUIDE.md) §8.3 for step-by-step tuning.
 
 ### Ingestion & retrieval
 | Variable | Default | Purpose |
@@ -247,6 +265,7 @@ urls:
 | `python -m scripts.ingest` | Ingest new/changed files + prune deleted ones. |
 | `python -m scripts.ingest --no-prune` | Ingest without pruning removed files. |
 | `python -m scripts.ingest --config FILE` | Use an alternate manifest. |
+| `python -m scripts.create_modelfile` | Bake the current system prompt + generation parameters into an Ollama `Modelfile` (see Admin Guide §8.4). |
 | `python -m scripts.smoke_test` | Check SQL, Qdrant, both Ollama models, BGE-M3. |
 
 **Supported file types:** `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.csv`, `.html`, `.htm`, `.png`, `.jpg`, `.jpeg`, `.tiff`.
@@ -266,6 +285,8 @@ See the [Knowledge & Ingestion Admin Guide](ADMIN_GUIDE.md) for full details.
 | Backend won't start — SQL error | Wrong `SQL_SERVER` or driver | Fix `SQL_SERVER`; install ODBC Driver 18; confirm `SQL_DRIVER`. |
 | First ingest/question pauses ~1 min | BGE-M3 downloading | Normal on first use; caches to `models/`. |
 | Image attachment ignored | Vision model missing | `ollama pull qwen2.5vl`; check `OLLAMA_VISION_MODEL`. |
+| First question after idle is slow | Ollama loading the model into memory (one-off) | Normal; keep models resident with `OLLAMA_KEEP_ALIVE` and warm up after startup (admin guide §8.5). Benchmark with `scripts.benchmark_ollama`. |
+| Chat returns "Ollama rejected the request…" with an image | Corrupt/empty/unsupported image | Re-capture as a standard PNG/JPG; the error is surfaced immediately (no retries). |
 | Vector count keeps growing on re-ingest | (Resolved) ingestion now dedups by source location | Ensure you run a normal `scripts.ingest` (not `--no-prune`) so replaced/pruned work. |
 | `No module named scripts.ingest` | Wrong working directory | Run from repo root with `$env:PYTHONPATH = "backend"`. |
 
@@ -276,6 +297,8 @@ See the [Knowledge & Ingestion Admin Guide](ADMIN_GUIDE.md) for full details.
 - **How do I add knowledge?** Edit `knowledge_sources.yaml` and run `scripts.ingest` (see the admin guide).
 - **Can I change the answer model?** Yes — `ollama pull` it and set `OLLAMA_MODEL`, then restart the backend.
 - **Can I change the embedding model?** Yes, but you must re-init Qdrant and re-ingest (see admin guide §8.2).
+- **Can I change the assistant's tone or make answers more/less creative?** Yes — set `LLM_SYSTEM_PROMPT_CHAT` and/or `LLM_TEMPERATURE` in `.env` and restart the backend. No re-ingest needed. See admin guide §8.3.
+- **Why is the first question slow?** Ollama loads the model into memory on the first call after idle. Keep it resident with `OLLAMA_KEEP_ALIVE` (default `30m`, `-1` = always) and warm up after startup. Measure with `scripts.benchmark_ollama`. See admin guide §8.5.
 
 ---
 
