@@ -243,7 +243,7 @@ The backend reads its settings from a file named `.env`. A template is provided.
 
    | Setting | Default | When to change it |
    |---------|---------|-------------------|
-   | `SQL_SERVER` | `localhost` | Change if your SQL Server is named differently (e.g. `localhost\SQLEXPRESS`). |
+   | `SQL_SERVER` | `localhost` | Change to match your SQL Server. See the **server name formats** below for named instances and TCP ports. |
    | `SQL_DATABASE` | `EnterpriseKnowledgeHub` | Keep, unless you named the database differently in step 3. |
    | `SQL_DRIVER` | `ODBC Driver 18 for SQL Server` | Keep (matches step 1.3). |
    | `SQL_TRUSTED_CONNECTION` | `yes` | Keep `yes` for **Windows authentication**. Set to `no` to use **SQL Server authentication** (then fill in `SQL_USER` and `SQL_PASSWORD` below). |
@@ -260,6 +260,21 @@ The backend reads its settings from a file named `.env`. A template is provided.
    | `SCHEDULER_ENABLED` | `false` | Keep **`false`**. The chatbot does not need background jobs; ingestion is something you run yourself (step 9). |
 
    For a standard local install, the **defaults work as-is** and you only need to touch `SQL_SERVER` if your server name differs.
+
+   #### `SQL_SERVER` name formats (important for ODBC)
+
+   This value is passed to the **ODBC driver**, which uses different syntax than the `sqlcmd` tool. A common mistake is copying a `sqlcmd` connection string (with a `tcp:` prefix) into `.env` — ODBC cannot parse it and silently falls back to **Named Pipes**, producing a confusing `08001 Named Pipes Provider` error even though the server is reachable.
+
+   | Your setup | Correct `SQL_SERVER` value | Notes |
+   |------------|----------------------------|-------|
+   | Default instance, default port | `localhost` | Simplest case. |
+   | Default instance, explicit TCP port | `localhost,1433` | Comma before the port. **No** `tcp:` prefix. |
+   | Named instance (recommended) | `localhost\MSSQLSERVER2022` | Backslash before the instance name, **no port**. SQL Browser resolves the instance's (possibly dynamic) port automatically. |
+   | Named instance on a *known static* TCP port | `localhost,1433` | If you configured a fixed port, connect by `host,port` and omit the instance name. Avoid mixing `\instance` **and** `,port` — that combination often fails. |
+
+   > **Do NOT use a `tcp:` prefix in `.env`.** `tcp:localhost,1433` works in `sqlcmd` but is invalid for ODBC. For a named instance, prefer the instance form `localhost\MSSQLSERVER2022` (no port). If a direct `sqlcmd -S tcp:localhost,1433 ...` succeeds but the backend health check still reports SQL Server unhealthy with a Named Pipes error, the `tcp:` prefix is the cause; if it reports a *TCP Provider ... actively refused* error, you are pointing at a port nothing is listening on — use the instance name instead.
+
+   > **Restart fully after editing `.env`.** The backend caches settings on startup. After changing `SQL_SERVER` (or any value), stop the API process completely (`Ctrl+C`, or `Stop-Process -Name python -Force`) and start it again — a live `--reload` does not always reload environment values.
 
    > **Set `SCHEDULER_ENABLED=false`.** The shipped `.env.example` may still say `true` (a leftover from the older platform). This chatbot does not run scheduled crawling or folder monitoring, so leave the scheduler off.
 
@@ -576,6 +591,8 @@ If all four checks pass, your deployment is complete.
 | `Target database is not up to date` | Ran `alembic revision --autogenerate` on a fresh DB | Don't run autogenerate. Just run `alembic upgrade head` (step 5). |
 | `Login failed for user 'DOMAIN\\you'` (error 18456) | `.env` missing or set to Windows auth, but your Windows account has no SQL login | Create `backend\.env` (step 4.4). For SQL auth set `SQL_TRUSTED_CONNECTION=no` with valid `SQL_USER`/`SQL_PASSWORD`; ensure Mixed Mode auth is enabled and the login can access the DB. |
 | `alembic upgrade` cannot connect | SQL Server not running / wrong `SQL_SERVER` | Start the SQL Server service; fix `SQL_SERVER` in `.env`; confirm the database exists. |
+| Health check shows `sql_server` unhealthy with `08001 ... Named Pipes Provider`, but `sqlcmd -S tcp:localhost,1433` works | `tcp:` prefix used in `.env` (valid for `sqlcmd`, invalid for ODBC) | Remove the prefix. For a named instance use `localhost\MSSQLSERVER2022` (no port); for a default instance use `localhost` or `localhost,1433` (step 4.4). Then fully restart the backend so cached settings reload. |
+| Health check shows `sql_server` unhealthy with `08001 ... TCP Provider ... actively refused it (10061)` | Pointing at a port nothing is listening on (e.g. mixing `\instance,port`, or a wrong static port) | Use the instance name without a port: `SQL_SERVER=localhost\MSSQLSERVER2022`. Ensure the **SQL Server Browser** service is running so the instance port resolves. Then fully restart the backend. |
 | ODBC / driver error | ODBC Driver 18 missing | Install it (step 1.3); confirm `SQL_DRIVER` in `.env` matches its name exactly. |
 | `No module named scripts.ingest` (or `scripts.init_qdrant`) | Ran the script from the wrong folder | Run from the **repo root** with `$env:PYTHONPATH = "backend"` (steps 6 and 9). |
 | `init_qdrant` or `ingest` fails to reach Qdrant | Qdrant not running | Start `qdrant.exe` first (step 10.2), then re-run the script. |
