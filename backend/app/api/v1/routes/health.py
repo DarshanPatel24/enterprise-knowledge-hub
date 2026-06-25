@@ -7,9 +7,12 @@ from fastapi import APIRouter, Depends
 from app.api.v1.schemas import DependencyStatus, HealthDetailResponse, HealthResponse
 from app.config import Settings
 from app.core.exceptions import InfrastructureError
+from app.core.logger import get_logger
 from app.data.sql import connection as sql_connection
 from app.data.vector import qdrant_client
 from app.dependencies import get_app_settings
+
+logger = get_logger(__name__)
 
 router = APIRouter(tags=["health"])
 
@@ -33,16 +36,26 @@ def health_detail() -> HealthDetailResponse:
         sql_connection.check_connectivity()
         dependencies.append(DependencyStatus(name="sql_server", healthy=True))
     except InfrastructureError as exc:
+        logger.warning("sql_server_health_check_failed", details=exc.details)
         dependencies.append(
-            DependencyStatus(name="sql_server", healthy=False, detail=exc.details)
+            DependencyStatus(
+                name="sql_server",
+                healthy=False,
+                detail="SQL Server connectivity check failed. See server logs for details.",
+            )
         )
 
     try:
         qdrant_client.check_connectivity()
         dependencies.append(DependencyStatus(name="qdrant", healthy=True))
     except InfrastructureError as exc:
+        logger.warning("qdrant_health_check_failed", details=exc.details)
         dependencies.append(
-            DependencyStatus(name="qdrant", healthy=False, detail=exc.details)
+            DependencyStatus(
+                name="qdrant",
+                healthy=False,
+                detail="Qdrant connectivity check failed. See server logs for details.",
+            )
         )
 
     overall = "ok" if all(d.healthy for d in dependencies) else "degraded"

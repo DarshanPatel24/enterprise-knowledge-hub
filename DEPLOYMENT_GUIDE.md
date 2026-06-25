@@ -239,6 +239,14 @@ The backend reads its settings from a file named `.env`. A template is provided.
    Copy-Item .env.example .env
    ```
 
+   > **The `.env` must exist in two places.** Settings are loaded **relative to the folder a process is started from**. The API server starts inside `backend\`, but the ingestion script (`scripts.ingest`, step 9) starts from the **repo root**. If `.env` is missing at the root, ingestion silently falls back to built-in defaults (e.g. `SQL_SERVER=localhost`, Windows auth) and fails to connect. After you finish editing `backend\.env` below, copy it to the repo root so both locations match:
+   >
+   > ```powershell
+   > Copy-Item backend\.env .env
+   > ```
+   >
+   > Re-run that copy whenever you change `backend\.env` so the two stay in sync. Both copies are git-ignored.
+
 2. Open `backend\.env` in a text editor (Notepad works) and review these key settings:
 
    | Setting | Default | When to change it |
@@ -275,6 +283,8 @@ The backend reads its settings from a file named `.env`. A template is provided.
    > **Do NOT use a `tcp:` prefix in `.env`.** `tcp:localhost,1433` works in `sqlcmd` but is invalid for ODBC. For a named instance, prefer the instance form `localhost\MSSQLSERVER2022` (no port). If a direct `sqlcmd -S tcp:localhost,1433 ...` succeeds but the backend health check still reports SQL Server unhealthy with a Named Pipes error, the `tcp:` prefix is the cause; if it reports a *TCP Provider ... actively refused* error, you are pointing at a port nothing is listening on — use the instance name instead.
 
    > **Restart fully after editing `.env`.** The backend caches settings on startup. After changing `SQL_SERVER` (or any value), stop the API process completely (`Ctrl+C`, or `Stop-Process -Name python -Force`) and start it again — a live `--reload` does not always reload environment values.
+
+   > **Keep both `.env` copies in sync.** If you edit `backend\.env`, copy it to the repo root again (`Copy-Item backend\.env .env`). The API reads `backend\.env`; ingestion reads the root `.env`.
 
    > **Set `SCHEDULER_ENABLED=false`.** The shipped `.env.example` may still say `true` (a leftover from the older platform). This chatbot does not run scheduled crawling or folder monitoring, so leave the scheduler off.
 
@@ -453,6 +463,12 @@ This is the step that reads your sources, splits them into chunks, creates embed
 
 You still need the repo-root PowerShell with `$env:PYTHONPATH = "backend"` from step 6. Make sure **SQL Server and Qdrant are running**.
 
+> **Ingestion reads the root `.env`, not `backend\.env`.** Because you run this command from the repo root, settings are loaded from a `.env` in the repo root. If you have not copied it there yet (step 4.4), do it now — otherwise ingestion falls back to defaults and fails with a `Named Pipes Provider ... Could not open a connection to ... localhost` error:
+>
+> ```powershell
+> Copy-Item backend\.env .env
+> ```
+
 1. **Preview first (no changes written).** A dry run shows you exactly what would be ingested, replaced, or pruned:
 
    ```powershell
@@ -593,6 +609,7 @@ If all four checks pass, your deployment is complete.
 | `alembic upgrade` cannot connect | SQL Server not running / wrong `SQL_SERVER` | Start the SQL Server service; fix `SQL_SERVER` in `.env`; confirm the database exists. |
 | Health check shows `sql_server` unhealthy with `08001 ... Named Pipes Provider`, but `sqlcmd -S tcp:localhost,1433` works | `tcp:` prefix used in `.env` (valid for `sqlcmd`, invalid for ODBC) | Remove the prefix. For a named instance use `localhost\MSSQLSERVER2022` (no port); for a default instance use `localhost` or `localhost,1433` (step 4.4). Then fully restart the backend so cached settings reload. |
 | Health check shows `sql_server` unhealthy with `08001 ... TCP Provider ... actively refused it (10061)` | Pointing at a port nothing is listening on (e.g. mixing `\instance,port`, or a wrong static port) | Use the instance name without a port: `SQL_SERVER=localhost\MSSQLSERVER2022`. Ensure the **SQL Server Browser** service is running so the instance port resolves. Then fully restart the backend. |
+| `scripts.ingest` fails on **every** file with `Named Pipes Provider ... connection to ... localhost`, but the API health check is healthy | No `.env` at the repo root, so ingestion used built-in defaults (`SQL_SERVER=localhost`) | Copy your config to the repo root: `Copy-Item backend\.env .env`, then re-run ingestion (step 9). The API reads `backend\.env`; ingestion reads the root `.env`. |
 | ODBC / driver error | ODBC Driver 18 missing | Install it (step 1.3); confirm `SQL_DRIVER` in `.env` matches its name exactly. |
 | `No module named scripts.ingest` (or `scripts.init_qdrant`) | Ran the script from the wrong folder | Run from the **repo root** with `$env:PYTHONPATH = "backend"` (steps 6 and 9). |
 | `init_qdrant` or `ingest` fails to reach Qdrant | Qdrant not running | Start `qdrant.exe` first (step 10.2), then re-run the script. |
