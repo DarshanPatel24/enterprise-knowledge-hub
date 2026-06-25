@@ -373,6 +373,34 @@ These downloads are several gigabytes each, so they can take a while the first t
 
 The chatbot can only answer from documents you have ingested. You declare those sources in one editable file at the repo root: **`knowledge_sources.yaml`**. Open it in a text editor.
 
+### ⚠️ Important: Windows Paths in YAML
+
+In YAML, backslashes (`\`) inside double quotes are **escape characters**. If you use Windows paths with backslashes, the YAML parser will fail with `ScannerError: found unknown escape character`.
+
+**Choose one of these three styles for your folder paths:**
+
+**Option 1 — Forward slashes (recommended, works on Windows):**
+```yaml
+folders:
+  - path: "D:/Octave/AI training/test"
+```
+
+**Option 2 — Single quotes (preserves backslashes literally):**
+```yaml
+folders:
+  - path: 'D:\Octave\AI training\test'
+```
+
+**Option 3 — Double backslashes (escape each backslash):**
+```yaml
+folders:
+  - path: "D:\\Octave\\AI training\\test"
+```
+
+All three are valid. For consistency with the examples below, we use **forward slashes**, but pick whichever you find clearest.
+
+---
+
 ```yaml
 # The classification label applied to content when a source does not set its own.
 default_classification: Internal
@@ -450,7 +478,17 @@ You still need the repo-root PowerShell with `$env:PYTHONPATH = "backend"` from 
 
 ## 10. Start the chat service
 
-With your knowledge ingested, start the programs people will actually use. The simplest approach is to open a **separate PowerShell window** for each so you can watch their logs. Start them in this order. (SQL Server, Qdrant, and Ollama also need to be running — they were covered above; confirm they are up.)
+**The chatbot needs 5 services running simultaneously to answer questions.** Start each in a separate PowerShell window so you can watch logs and debug if needed.
+
+| # | Service | Command / Action | Port | Notes |
+|---|---------|------------------|------|-------|
+| 1 | **SQL Server** | Windows Service (automatic) | — | Open **Services** app; confirm status is **Running** |
+| 2 | **Qdrant** | `C:\qdrant\qdrant.exe` | 6333 | Keep window open; prints `listening on 0.0.0.0:6333` |
+| 3 | **Ollama** | `ollama serve` | 11434 | May already be running in background |
+| 4 | **Backend (FastAPI)** | `uvicorn app.main:app --host 0.0.0.0 --port 8000` | 8000 | Run from `backend/` folder |
+| 5 | **Frontend (Streamlit)** | `streamlit run streamlit_app.py` | 8501 | Opens browser at `http://localhost:8501` |
+
+**Detailed instructions for each service:**
 
 ### 10.1 Start SQL Server
 
@@ -546,6 +584,7 @@ If all four checks pass, your deployment is complete.
 | Chat always returns the "could not find" message | Models not pulled, or nothing ingested yet | Run `ollama pull qwen2.5` and `ollama pull qwen2.5vl`; add a source to `knowledge_sources.yaml` and run `scripts.ingest`. |
 | Ingestion `failed` count > 0 | Unsupported/corrupt file, or a URL that would not load | Check the log lines for the file/URL; confirm the extension is supported; lower URL `depth`. |
 | First ingest or first question hangs ~1 minute | BGE-M3 embeddings model downloading | This is normal on first use; it caches into `models/`. |
+| `yaml.scanner.ScannerError: found unknown escape character` | Windows path with backslashes in `knowledge_sources.yaml` | Use forward slashes (`D:/Octave/...`), single quotes (`'D:\Octave\...'`), or double backslashes (`"D:\\Octave\\..."`) in your folder paths (step 8). |
 | Attaching a screenshot does nothing useful | Vision model missing | Run `ollama pull qwen2.5vl`; confirm `OLLAMA_VISION_MODEL=qwen2.5vl` in `.env`. |
 
 ---

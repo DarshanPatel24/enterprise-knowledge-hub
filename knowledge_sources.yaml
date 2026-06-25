@@ -17,9 +17,37 @@
 default_classification: Internal
 
 folders:
-  - path: "C:/SharePointSync/IT-Runbooks"
+  - path: "D:/Octave/AI training/test"
     # classification: Confidential   # optional per-folder override
 
 urls:
-  - url: "https://intranet.example.com/support/docs"
+  - url: "https://docs.hexagonali.com/r/en-US/Integrity-Help/2025-8/1406726"
+    depth: 1
+  - url: "https://docs.hexagonali.com/r/en-US/Integrity-Installation-Guide/2025-8/1407484"
+    depth: 1
+  - url: "https://docs.hexagonali.com/r/en-US/Integrity-Release-Notes/2025-8/1407552"
+    depth: 1
+  - url: "https://docs.hexagonali.com/r/en-US/PlantState-Integrity-Installation-Guide/2025-10.1/1375050"
+    depth: 1    
+  - url: "https://docs.hexagonali.com/r/en-US/PlantState-Integrity-Help/2025-10.1/1376403"
+    depth: 1
+  - url: "https://docs.hexagonali.com/r/en-US/PlantState-Integrity-Release-Notes/2025-10.1/1395434"
+    depth: 1
+  - url: "https://docs.hexagonali.com/r/en-US/PAS-Dashboard-for-PSI-and-Integrity-Release-Notes/2025-8/1407238"
+    depth: 1
+  - url: "https://docs.hexagonali.com/r/en-US/PAS-Dashboard-for-PSI-and-Integrity-User-Guide/2025-8/1406983"
+    depth: 1    
+  - url: "https://docs.hexagonali.com/r/en-US/ICS-Integrity-Help/2025-8/1409647"
+    depth: 1
+  - url: "https://docs.hexagonali.com/r/en-US/ICS-Integrity-Installation-Guide/2025-8/1409648"
+    depth: 1
+  - url: "https://docs.hexagonali.com/r/en-US/ICS-Integrity-Release-Notes/2025-8/1484400"
+    depth: 1
+  - url: "https://docs.hexagonali.com/r/en-US/ICS-Integrity-Release-Notes/2025-8/1484400"
+    depth: 1
+  - url: "https://compatibilitymatrix.hexagonali.com/Reports/Version/198/1390?selectedProductPillarID=4"
+    depth: 1
+  - url: "https://compatibilitymatrix.hexagonali.com/Reports/Version/122/1227?selectedProductPillarID=3"
+    depth: 1
+  - url: "https://compatibilitymatrix.hexagonali.com/Reports/Version/123/1145?selectedProductPillarID=3"
     depth: 1
