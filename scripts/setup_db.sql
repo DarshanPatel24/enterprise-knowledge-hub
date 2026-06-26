@@ -216,8 +216,22 @@ IF NOT EXISTS (
     WHERE object_id = OBJECT_ID(N'dbo.Chunks')
 )
 BEGIN
-    CREATE FULLTEXT INDEX ON dbo.Chunks(content)
-        KEY INDEX PK__Chunks__3213E83F ON ft_chunks_catalog
-        WITH CHANGE_TRACKING AUTO;
+    -- Resolve the primary-key index name dynamically; the auto-generated
+    -- constraint name (PK__Chunks__...) differs on every server, so it must
+    -- not be hardcoded.
+    DECLARE @pk_index NVARCHAR(256);
+    SELECT @pk_index = i.name
+    FROM   sys.indexes AS i
+    WHERE  i.object_id = OBJECT_ID(N'dbo.Chunks')
+      AND  i.is_primary_key = 1;
+
+    IF @pk_index IS NOT NULL
+    BEGIN
+        DECLARE @fts_sql NVARCHAR(MAX) =
+            N'CREATE FULLTEXT INDEX ON dbo.Chunks(content) '
+            + N'KEY INDEX ' + QUOTENAME(@pk_index)
+            + N' ON ft_chunks_catalog WITH CHANGE_TRACKING AUTO;';
+        EXEC sp_executesql @fts_sql;
+    END
 END
 GO

@@ -101,10 +101,27 @@ class OllamaClient:
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
                 if 400 <= status < 500:
+                    # Preserve Ollama's actual error text instead of masking it.
+                    try:
+                        ollama_error = str(
+                            exc.response.json().get("error", exc.response.text)
+                        )
+                    except ValueError:
+                        ollama_error = exc.response.text
+                    lowered = ollama_error.lower()
+                    if "not found" in lowered or "pull" in lowered:
+                        message = (
+                            "Ollama model not available \u2014 pull it first: "
+                            f"`ollama pull {self._model}`"
+                        )
+                    else:
+                        message = (
+                            "Ollama rejected the request; check the attached "
+                            "image or input and try again."
+                        )
                     raise ValidationError(
-                        "Ollama rejected the request; check the attached image "
-                        "or input and try again.",
-                        details=f"status={status}",
+                        message,
+                        details=f"status={status}; {ollama_error}",
                     ) from exc
                 raise InfrastructureError(
                     "Ollama generation request failed", details=str(exc)

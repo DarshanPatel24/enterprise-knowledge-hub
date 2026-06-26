@@ -54,6 +54,7 @@ def run_crawl_for_source(
             rate_limit_seconds=settings.crawler_rate_limit_seconds,
             user_agent=settings.crawler_user_agent,
             max_pages=settings.crawler_max_pages_per_run,
+            render_wait_ms=settings.crawler_render_wait_ms,
         )
         orchestrator = CrawlOrchestrator(
             crawler=crawler,

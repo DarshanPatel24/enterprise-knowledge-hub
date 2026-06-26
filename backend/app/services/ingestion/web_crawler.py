@@ -56,6 +56,7 @@ class WebCrawler:
         rate_limit_seconds: float = 0.5,
         user_agent: str = "EnterpriseKnowledgeHub/1.0",
         max_pages: int = 500,
+        render_wait_ms: int = 15000,
         page_fetcher: PageFetcher | None = None,
     ) -> None:
         self._max_depth = max_depth
@@ -63,6 +64,7 @@ class WebCrawler:
         self._rate_limit_seconds = rate_limit_seconds
         self._user_agent = user_agent
         self._max_pages = max_pages
+        self._render_wait_ms = render_wait_ms
         self._page_fetcher = page_fetcher
 
     def crawl(self, start_url: str) -> list[CrawlResult]:
@@ -139,6 +141,38 @@ class WebCrawler:
         normalized = parsed._replace(fragment="")
         return urlunparse(normalized)
 
+    def _wait_for_render(self, page: object) -> None:
+        """Wait for client-side rendered content on JavaScript (SPA) pages.
+
+        Documentation portals such as Zoomin/Fluid Topics return an almost empty
+        shell on ``domcontentloaded`` and inject the real article only after
+        their scripts run (showing a "Loading..." placeholder meanwhile). They
+        also replace the document during load, which can destroy the JS
+        execution context and make a single wait throw. We therefore poll the
+        body text until it becomes meaningful and non-placeholder, recovering
+        from transient errors, and proceed with whatever rendered on timeout so
+        a slow page never aborts the crawl.
+        """
+        if self._render_wait_ms <= 0:
+            return
+        try:
+            page.wait_for_load_state("networkidle", timeout=self._timeout_ms)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - best effort; continue to content poll
+            pass
+
+        deadline = time.monotonic() + (self._render_wait_ms / 1000.0)
+        while time.monotonic() < deadline:
+            try:
+                text = page.inner_text("body")  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001 - context replaced mid-render; retry
+                text = ""
+            if text and len(text.strip()) > 200 and "Loading..." not in text:
+                return
+            try:
+                page.wait_for_timeout(500)  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001 - page closed/navigated; stop waiting
+                return
+
     def _playwright_fetcher(self):  # noqa: ANN202 - context manager factory
         """Return a context manager yielding a Playwright-backed fetcher."""
         crawler = self
@@ -161,6 +195,7 @@ class WebCrawler:
                     page = self._context.new_page()
                     try:
                         page.goto(url, timeout=crawler._timeout_ms, wait_until="domcontentloaded")
+                        crawler._wait_for_render(page)
                         html = page.content()
                         title = page.title()
                         hrefs = page.eval_on_selector_all(

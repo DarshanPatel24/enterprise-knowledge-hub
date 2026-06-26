@@ -676,3 +676,18 @@ If all four checks pass, your deployment is complete.
 - **Whoever curates the knowledge** (editing `knowledge_sources.yaml`, running ingestion, changing the AI models) should read the [Knowledge & Ingestion Admin Guide](ADMIN_GUIDE.md).
 - For a full reference of every feature, endpoint, setting, and FAQ, see the [Help Guide](HELP_GUIDE.md).
 - Deeper technical/architecture docs live in the [`docs/`](docs/) folder.
+
+---
+
+## 14. Central-server deployment (let colleagues reach it on the domain)
+
+The steps above run the app for a single machine. To host it on one central
+computer so colleagues on the same domain can open `http://<HOSTNAME>:8501` from
+their own laptops — with seamless Windows single-sign-on and automatic restart
+after a reboot — follow the [Central-Server Deployment Runbook](deploy/SERVER_DEPLOYMENT.md).
+
+It puts an IIS reverse proxy (Windows Authentication) in front of Streamlit,
+keeps the backend, Qdrant, and Ollama loopback-only, and registers an at-startup
+Scheduled Task. The supporting files are `deploy/setup-server.ps1`,
+`deploy/start-server.ps1`, `deploy/iis/web.config`, and
+`frontend/.streamlit/config.toml`.

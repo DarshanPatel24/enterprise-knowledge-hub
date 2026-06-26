@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     crawler_max_depth: int = 3
     crawler_max_pages_per_run: int = 500
     crawler_user_agent: str = "EnterpriseKnowledgeHub/1.0"
+    # JavaScript-rendered (SPA) documentation portals render their content
+    # after the initial load. The crawler waits up to this long for the page
+    # body to become non-trivial (and stop showing a "Loading..." placeholder)
+    # before capturing the HTML. Set to 0 to disable the render wait.
+    crawler_render_wait_ms: int = 15000
 
     # Retry / resilience
     max_retry_attempts: int = 3

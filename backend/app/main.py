@@ -90,7 +90,27 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):  # type: ignore[override]
         correlation_id = request.headers.get("X-Correlation-Id") or str(uuid.uuid4())
         set_correlation_id(correlation_id)
-        response = await call_next(request)
+        # BaseHTTPMiddleware re-raises endpoint exceptions through call_next,
+        # bypassing FastAPI's @app.exception_handler callbacks. Catch here so
+        # every unhandled exception still yields a structured JSON response
+        # instead of a raw, unstructured 500.
+        try:
+            response = await call_next(request)
+        except Exception as exc:  # noqa: BLE001 - last-resort boundary handler
+            logger.error(
+                "unhandled_request_error",
+                error_type=type(exc).__name__,
+                details=str(exc),
+                exc_info=True,
+            )
+            response = JSONResponse(
+                status_code=503,
+                content={
+                    "error": "UnexpectedError",
+                    "message": "An unexpected error occurred. Please try again.",
+                    "details": str(exc),
+                },
+            )
         response.headers["X-Correlation-Id"] = correlation_id
         return response
 

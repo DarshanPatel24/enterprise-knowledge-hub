@@ -313,6 +313,22 @@ class HtmlParser:
         for tag in soup(["script", "style", "noscript"]):
             tag.decompose()
 
+        # Strip obvious site chrome (nav, header, footer, search) so the main
+        # article text is not drowned out by boilerplate that repeats on every
+        # page of a documentation portal.
+        for tag in soup(["nav", "header", "footer", "aside"]):
+            tag.decompose()
+
+        # Prefer the main article region when the page exposes one; this keeps
+        # table-of-contents and breadcrumb noise out of the chunks.
+        content_root = (
+            soup.find("main")
+            or soup.find(attrs={"role": "main"})
+            or soup.find("article")
+            or soup.body
+            or soup
+        )
+
         sections: list[ParsedSection] = []
         current_heading: str | None = None
         current_level = 0
@@ -330,7 +346,7 @@ class HtmlParser:
                     )
                 )
 
-        body = soup.body or soup
+        body = content_root
         for element in body.find_all(["h1", "h2", "h3", "h4", "p", "li"]):
             text = element.get_text(" ", strip=True)
             if not text:

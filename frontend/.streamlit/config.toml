@@ -1,0 +1,27 @@
+# Streamlit configuration for the central-server (reverse-proxy) deployment.
+#
+# In this deployment Streamlit is PRIVATE: it binds to loopback only and is
+# reached exclusively through the IIS reverse proxy that listens on the public
+# port 8501 and performs Windows Authentication. Colleagues' browsers never talk
+# to Streamlit directly.
+#
+# For plain local development you can ignore this file's network section by
+# running `streamlit run streamlit_app.py --server.address=localhost
+# --server.port=8501`, or simply use `deploy.ps1 -Mode Start`.
+
+[server]
+# Bind to loopback so the only path in from the network is the IIS proxy.
+address = "127.0.0.1"
+# Private upstream port. IIS (public :8501) reverse-proxies to this.
+port = 8502
+# Never try to open a browser on the server; it runs unattended.
+headless = true
+# Safe because the only client is the trusted same-host IIS proxy. These two
+# settings prevent the WebSocket handshake from being rejected when the request
+# arrives via the proxy instead of directly from the browser origin.
+enableCORS = false
+enableXsrfProtection = false
+
+[browser]
+# Do not phone home with usage statistics (local-first guardrail).
+gatherUsageStats = false

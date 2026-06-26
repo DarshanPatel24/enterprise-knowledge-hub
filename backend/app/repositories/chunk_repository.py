@@ -10,11 +10,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from sqlalchemy import bindparam, text
+from sqlalchemy.exc import ProgrammingError as SAProgrammingError
 from sqlalchemy.orm import Session
 
+from app.core.logger import get_logger
 from app.data.sql.models import ChunkACLModel, ChunkModel, DocumentModel
 from app.domain import Classification, DocumentStatus
 from app.domain.chunk import Chunk
+
+logger = get_logger(__name__)
 
 
 class ChunkRepository:
@@ -122,7 +126,22 @@ class ChunkRepository:
         stmt = text(sql)
         if binds:
             stmt = stmt.bindparams(*binds)
-        rows = self._session.execute(stmt, params).all()
+        try:
+            rows = self._session.execute(stmt, params).all()
+        except SAProgrammingError as exc:
+            # SQL Server error 7601: the table is not full-text indexed.
+            # Degrade gracefully so dense retrieval still answers; run
+            # scripts/setup_db.sql to create the FTS catalog and index.
+            if "7601" in str(exc.orig):
+                logger.warning(
+                    "bm25_search_fts_unavailable",
+                    hint=(
+                        "Full-text index missing on dbo.Chunks. "
+                        "Run scripts/setup_db.sql to enable BM25 retrieval."
+                    ),
+                )
+                return []
+            raise
         chunk_ids = [row[0] for row in rows]
         if not chunk_ids:
             return []
