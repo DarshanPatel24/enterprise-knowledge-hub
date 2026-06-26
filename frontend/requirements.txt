@@ -1,4 +1,7 @@
 streamlit>=1.43.0
+# Starlette 0.49.0 added DEFAULT_EXCLUDED_CONTENT_TYPES, which Streamlit's
+# Starlette-based server imports; pin the floor so older copies are upgraded.
+starlette>=0.49.0
 httpx>=0.27.0
 Pillow>=10.0.0
 streamlit-paste-button>=0.1.2

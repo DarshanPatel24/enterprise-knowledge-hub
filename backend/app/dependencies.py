@@ -236,7 +236,6 @@ def get_ollama_client(settings: Settings = Depends(get_app_settings)) -> OllamaC
         timeout_seconds=settings.ollama_timeout_seconds,
         max_retry_attempts=settings.max_retry_attempts,
         retry_base_delay=settings.retry_base_delay_seconds,
-<<<<<<< HEAD
         temperature=settings.llm_temperature,
         top_p=settings.llm_top_p,
         top_k=settings.llm_top_k,
@@ -244,8 +243,6 @@ def get_ollama_client(settings: Settings = Depends(get_app_settings)) -> OllamaC
         repeat_penalty=settings.llm_repeat_penalty,
         seed=settings.llm_seed,
         keep_alive=settings.ollama_keep_alive,
-=======
->>>>>>> parent of 6ef4cb3 (updated the temperature, top P and top K parameter related configuration)
     )
 
 
@@ -259,7 +256,6 @@ def get_vision_ollama_client(
         timeout_seconds=settings.ollama_timeout_seconds,
         max_retry_attempts=settings.max_retry_attempts,
         retry_base_delay=settings.retry_base_delay_seconds,
-<<<<<<< HEAD
         temperature=settings.llm_temperature,
         top_p=settings.llm_top_p,
         top_k=settings.llm_top_k,
@@ -267,8 +263,6 @@ def get_vision_ollama_client(
         repeat_penalty=settings.llm_repeat_penalty,
         seed=settings.llm_seed,
         keep_alive=settings.ollama_keep_alive,
-=======
->>>>>>> parent of 6ef4cb3 (updated the temperature, top P and top K parameter related configuration)
     )
 
 
@@ -308,17 +302,22 @@ def get_chat_generator(
     hybrid_search: HybridSearchService = Depends(get_hybrid_search_service),
     reranker: Reranker = Depends(get_reranker),
     context_builder: ContextBuilder = Depends(get_context_builder),
+    text_client: OllamaClient = Depends(get_ollama_client),
     vision_client: OllamaClient = Depends(get_vision_ollama_client),
     prompt_template: PromptTemplate = Depends(get_prompt_template),
     audit_service: AuditService = Depends(get_audit_service),
     metrics: MetricsCollector = Depends(get_metrics_collector),
 ) -> ChatGenerator:
-    """Provide the multimodal chat generation orchestrator."""
+    """Provide the multimodal chat generation orchestrator.
+
+    Text-only turns use the text model; image turns use the vision model.
+    """
     return ChatGenerator(
         hybrid_search=hybrid_search,
         reranker=reranker,
         context_builder=context_builder,
-        ollama_client=vision_client,
+        ollama_client=text_client,
+        vision_ollama_client=vision_client,
         prompt_template=prompt_template,
         audit_service=audit_service,
         metrics=metrics,

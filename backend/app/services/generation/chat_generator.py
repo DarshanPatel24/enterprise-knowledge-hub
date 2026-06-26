@@ -36,11 +36,16 @@ class ChatGenerator:
         prompt_template: PromptTemplate,
         audit_service: AuditService,
         metrics: MetricsCollector | None = None,
+        vision_ollama_client: OllamaClient | None = None,
     ) -> None:
         self._search = hybrid_search
         self._reranker = reranker
         self._context = context_builder
+        # Text-only turns use the (fast) text model; image turns use the
+        # vision model. When no separate vision client is supplied, the text
+        # client is used for both (back-compatible default).
         self._ollama = ollama_client
+        self._vision = vision_ollama_client or ollama_client
         self._prompt = prompt_template
         self._audit = audit_service
         self._metrics = metrics
@@ -80,8 +85,11 @@ class ChatGenerator:
         prompt = self._prompt.build_chat_prompt(
             message, history, context_window, has_image=has_image
         )
+        # Route to the vision-language model only when an image is attached.
+        # Using the heavier vision model for plain text needlessly loads it and
+        # can make the first response appear to hang.
         if has_image:
-            answer_text = self._ollama.complete_multimodal(prompt, [image_b64])
+            answer_text = self._vision.complete_multimodal(prompt, [image_b64])
         else:
             answer_text = self._ollama.complete(prompt)
 

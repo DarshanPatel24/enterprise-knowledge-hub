@@ -131,6 +131,28 @@ def create_app() -> FastAPI:
             },
         )
 
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
+        """Catch-all for any exception not already handled as AppError.
+
+        Prevents raw Python tracebacks reaching the client when infrastructure
+        dependencies (model loading, Qdrant, SQL) raise unexpected errors.
+        """
+        logger.error(
+            "unexpected_error",
+            error_type=type(exc).__name__,
+            details=str(exc),
+            exc_info=True,
+        )
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": "UnexpectedError",
+                "message": "An unexpected error occurred. Please try again.",
+                "details": str(exc),
+            },
+        )
+
     # Anonymous chat-only deployment: only health and chat are exposed.
     # Document/source/search/jobs/audit/admin routers and the offline
     # ingestion scheduler are intentionally not registered here. Ingestion is

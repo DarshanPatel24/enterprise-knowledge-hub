@@ -64,6 +64,46 @@ You will install the supporting services first (SQL Server, Qdrant, Ollama), the
 
 ---
 
+## 0.1 The easy path: the guided `deploy.ps1` script
+
+> **Recommended for most people.** Steps 2–11 below are fully automated by a single guided PowerShell script at the repo root: `deploy.ps1`. It checks your prerequisites, creates the virtual environment, installs everything, walks you through editing `.env` (and validates the SQL connection for you), runs the migrations, initialises Qdrant, pulls the AI models, validates your `knowledge_sources.yaml`, runs ingestion, and starts all the services — pausing to ask for confirmation wherever a human decision is needed. **You still must install the prerequisites in step 1 yourself** (the script detects them and tells you what is missing, but does not install machine-level software).
+
+From the repo root, in a PowerShell window:
+
+```powershell
+# Interactive menu (Setup / Start / Stop / Ingest / Doctor / Status)
+.\deploy.ps1
+
+# Or run a specific phase directly:
+.\deploy.ps1 -Mode Doctor   # check prerequisites + stack health (read-only)
+.\deploy.ps1 -Mode Setup    # full first-time (and re-runnable) guided setup
+.\deploy.ps1 -Mode Start    # start the 5 services for daily use
+.\deploy.ps1 -Mode Stop     # stop the services this tool started
+.\deploy.ps1 -Mode Ingest   # refresh the knowledge base (dry-run, confirm, ingest)
+.\deploy.ps1 -Mode Status   # what has been done / which services are running
+```
+
+What the script handles for you:
+
+| Manual step below | Automated by |
+|-------------------|--------------|
+| 4. Backend (venv, dependencies, `.env`, data folders) | `-Mode Setup` (with guided `.env` editing + SQL validation) |
+| 5. Migrations | `-Mode Setup` |
+| 6. Initialize Qdrant collection | `-Mode Setup` (offers to start Qdrant if it is not running) |
+| 7. Download AI models | `-Mode Setup` (confirms before the multi-GB downloads) |
+| 8–9. Knowledge sources + ingestion | `-Mode Setup` / `-Mode Ingest` (dry-run validation first) |
+| 10. Start the services | `-Mode Start` (each in its own window) |
+| 11. Verify / health | `-Mode Doctor` (smoke test + health endpoint) |
+
+The script is **idempotent**: re-running `-Mode Setup` skips work that is already done (existing venv, applied migrations, existing collection, pulled models). It keeps the two `.env` copies (`backend\.env` and the repo-root `.env`) in sync automatically.
+
+> **Tips.**
+> - If your Qdrant executable is not at `C:\qdrant\qdrant.exe`, set `$env:EKH_QDRANT_EXE` to its full path before running.
+> - If PowerShell blocks the script, run once: `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned`.
+> - Prefer to do it by hand, or hit a problem? The full manual procedure below is the source of truth and always works.
+
+---
+
 ## 1. Install the prerequisites
 
 You only do this section **once** per machine. If something is already installed, skip that item.

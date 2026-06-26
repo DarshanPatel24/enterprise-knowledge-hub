@@ -15,10 +15,12 @@ from __future__ import annotations
 import base64
 import io
 import os
+import time
 
 import streamlit as st
 
 from utils.api_client import EnterpriseKnowledgeClient
+from utils.chat_runner import ChatJob
 
 _DEFAULT_API_BASE_URL = "http://localhost:8000"
 _MAX_IMAGE_WIDTH = 1280
@@ -38,6 +40,8 @@ def _init_session_state() -> None:
         st.session_state.chat_history = []
     if "staged_image" not in st.session_state:
         st.session_state.staged_image = None
+    if "chat_job" not in st.session_state:
+        st.session_state.chat_job = None
 
 
 def _encode_screenshot(raw: bytes) -> str | None:
@@ -88,14 +92,17 @@ def _render_citations(citations: list[dict]) -> None:
 def _render_transcript() -> None:
     for turn in st.session_state.chat_history:
         with st.chat_message(turn["role"]):
-            if turn.get("fallback_used"):
+            if turn.get("stopped"):
+                # Stopped turns get a distinct info style, not a chat bubble body.
+                st.info("\u23f9 Generation stopped.")
+            elif turn.get("fallback_used"):
                 st.warning(turn["content"])
             else:
                 st.markdown(turn["content"])
                 confidence = turn.get("confidence")
                 if turn["role"] == "assistant" and confidence is not None:
                     st.caption(f"Confidence: {confidence:.2f}")
-            if turn["role"] == "assistant":
+            if turn["role"] == "assistant" and not turn.get("stopped"):
                 _render_citations(turn.get("citations", []))
 
 
@@ -131,53 +138,84 @@ def _render_paste_control() -> None:
                 st.rerun()
 
 
-def _process_turn(text: str, image_bytes: bytes | None) -> None:
+def _start_turn(text: str, image_bytes: bytes | None) -> None:
+    """Append the user turn and start a cancellable background request."""
     image_b64 = _encode_screenshot(image_bytes) if image_bytes else None
 
     st.session_state.chat_history.append({"role": "user", "content": text})
-    with st.chat_message("user"):
-        st.markdown(text)
-        if image_bytes:
-            st.image(image_bytes, caption="Attached screenshot", width=320)
 
     history = [
         {"role": t["role"], "content": t["content"]}
         for t in st.session_state.chat_history[:-1]
+        if not t.get("stopped")
     ][-_MAX_HISTORY_TURNS:]
 
-    with st.chat_message("assistant"):
-        with st.spinner("Thinking…"):
-            try:
-                result = st.session_state.client.chat(
-                    text,
-                    history=history,
-                    image_b64=image_b64,
-                )
-            except RuntimeError as exc:
-                st.error(str(exc))
-                st.stop()
+    job = ChatJob(
+        st.session_state.client,
+        text=text,
+        history=history,
+        image_b64=image_b64,
+    )
+    job.start()
+    st.session_state.chat_job = job
+    st.rerun()
 
-        answer = result.get("answer", "")
-        fallback_used = result.get("fallback_used", False)
-        confidence = result.get("confidence", 0.0)
-        citations = result.get("citations", [])
 
-        if fallback_used:
-            st.warning(answer)
-        else:
-            st.markdown(answer)
-            st.caption(f"Confidence: {confidence:.2f}")
-        _render_citations(citations)
-
+def _finalize_job(job: ChatJob) -> None:
+    """Append the assistant turn from a completed background job."""
+    if job.error is not None:
+        st.session_state.chat_history.append(
+            {"role": "assistant", "content": job.error, "fallback_used": True}
+        )
+        return
+    result = job.result or {}
     st.session_state.chat_history.append(
         {
             "role": "assistant",
-            "content": answer,
-            "confidence": confidence,
-            "fallback_used": fallback_used,
-            "citations": citations,
+            "content": result.get("answer", ""),
+            "confidence": result.get("confidence", 0.0),
+            "fallback_used": result.get("fallback_used", False),
+            "citations": result.get("citations", []),
         }
     )
+
+
+def _render_pending_job() -> None:
+    """Render the in-flight assistant bubble with a Stop button, then poll."""
+    job: ChatJob = st.session_state.chat_job
+
+    with st.chat_message("assistant"):
+        status_col, stop_col = st.columns([4, 1])
+        with status_col:
+            st.caption("Thinking…")
+        with stop_col:
+            stop = st.button(
+                "⏹ Stop",
+                use_container_width=True,
+                help="Stop generating and return to the chat.",
+            )
+
+    if stop:
+        job.cancel()
+        st.session_state.chat_job = None
+        st.session_state.chat_history.append(
+            {
+                "role": "assistant",
+                "content": "_Stopped._",
+                "fallback_used": False,
+                "stopped": True,
+            }
+        )
+        st.rerun()
+
+    if job.done:
+        st.session_state.chat_job = None
+        _finalize_job(job)
+        st.rerun()
+
+    # Still running: poll again shortly so the Stop button stays responsive.
+    time.sleep(0.4)
+    st.rerun()
 
 
 def main() -> None:
@@ -198,6 +236,9 @@ def main() -> None:
             use_container_width=True,
             help="Clear this conversation and any attached screenshot and start over.",
         ):
+            if st.session_state.chat_job is not None:
+                st.session_state.chat_job.cancel()
+                st.session_state.chat_job = None
             st.session_state.chat_history = []
             st.session_state.staged_image = None
             st.rerun()
@@ -206,6 +247,13 @@ def main() -> None:
         st.caption("Ready when you are. Ask a question or attach a screenshot.")
 
     _render_transcript()
+
+    # While a request is in flight, show the Stop button instead of the input
+    # and keep polling so the click is handled promptly.
+    if st.session_state.chat_job is not None:
+        _render_pending_job()
+        return
+
     _render_paste_control()
 
     submission = st.chat_input(
@@ -231,7 +279,7 @@ def main() -> None:
         text = "Please describe what is shown in this screenshot."
 
     st.session_state.staged_image = None
-    _process_turn(text, image_bytes)
+    _start_turn(text, image_bytes)
 
 
 if __name__ == "__main__":

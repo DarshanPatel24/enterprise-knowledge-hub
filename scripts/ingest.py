@@ -133,7 +133,7 @@ def _load_config(path: Path, settings: Settings) -> IngestConfig:
     for entry in raw.get("urls") or []:
         if not isinstance(entry, dict) or not entry.get("url"):
             raise SystemExit(f"Each url entry needs a 'url': {entry!r}")
-        depth = int(entry.get("depth", 1))
+        depth = int(entry.get("depth") or 1)
         urls.append(UrlConfig(url=str(entry["url"]), depth=depth))
 
     return IngestConfig(

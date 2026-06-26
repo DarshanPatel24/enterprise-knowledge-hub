@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from app.core.exceptions import InfrastructureError
 from app.core.logger import get_logger
 from app.domain.search import SearchCandidate
 
@@ -35,11 +36,16 @@ class Reranker:
 
         model = self._ensure_model()
         pairs = [(query, candidate.content) for candidate in candidates]
-        scores = model.predict(pairs)  # type: ignore[attr-defined]
-        rescored = [
-            replace(candidate, score=float(score))
-            for candidate, score in zip(candidates, scores, strict=True)
-        ]
+        try:
+            scores = model.predict(pairs)  # type: ignore[attr-defined]
+            rescored = [
+                replace(candidate, score=float(score))
+                for candidate, score in zip(candidates, scores, strict=True)
+            ]
+        except Exception as exc:
+            raise InfrastructureError(
+                "Reranker inference failed", details=str(exc)
+            ) from exc
         rescored.sort(key=lambda candidate: candidate.score, reverse=True)
         return rescored[: self._top_n]
 
@@ -49,11 +55,14 @@ class Reranker:
         try:
             from sentence_transformers import CrossEncoder  # type: ignore[import-untyped]
         except ImportError as exc:  # pragma: no cover - environment dependent
-            from app.core.exceptions import InfrastructureError
-
             raise InfrastructureError(
                 "sentence-transformers is not installed", details=str(exc)
             ) from exc
         logger.info("reranker_model_loading", model=self._model_name)
-        self._model = CrossEncoder(self._model_name)
+        try:
+            self._model = CrossEncoder(self._model_name)
+        except Exception as exc:  # pragma: no cover - environment dependent
+            raise InfrastructureError(
+                "Failed to load reranker model", details=str(exc)
+            ) from exc
         return self._model

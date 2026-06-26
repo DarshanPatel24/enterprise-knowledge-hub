@@ -27,7 +27,6 @@ class OllamaClient:
         timeout_seconds: int = 120,
         max_retry_attempts: int = 3,
         retry_base_delay: float = 1.0,
-<<<<<<< HEAD
         temperature: float = 0.1,
         top_p: float = 0.9,
         top_k: int = 40,
@@ -35,15 +34,12 @@ class OllamaClient:
         repeat_penalty: float = 1.1,
         seed: int = -1,
         keep_alive: str = "30m",
-=======
->>>>>>> parent of 6ef4cb3 (updated the temperature, top P and top K parameter related configuration)
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._model = model
         self._timeout = timeout_seconds
         self._max_retry_attempts = max_retry_attempts
         self._retry_base_delay = retry_base_delay
-<<<<<<< HEAD
         # How long Ollama keeps the model resident after a request. Keeping it
         # loaded avoids the multi-second (vision: tens of seconds) reload cost
         # on the next request, which is the dominant source of chat latency.
@@ -96,13 +92,6 @@ class OllamaClient:
         transient and retried with backoff as ``InfrastructureError``.
         """
         url = f"{self._base_url}/api/generate"
-=======
-
-    def complete(self, prompt: str) -> str:
-        """Generate a completion for the prompt via Ollama (non-streaming)."""
-        url = f"{self._base_url}/api/generate"
-        payload = {"model": self._model, "prompt": prompt, "stream": False}
->>>>>>> parent of 6ef4cb3 (updated the temperature, top P and top K parameter related configuration)
 
         def _call() -> str:
             try:
@@ -137,51 +126,7 @@ class OllamaClient:
             max_attempts=self._max_retry_attempts,
             base_delay=self._retry_base_delay,
             exceptions=(InfrastructureError,),
-<<<<<<< HEAD
             operation=operation,
-=======
-            operation="ollama_complete",
-        )
-
-    def complete_multimodal(self, prompt: str, images: list[str]) -> str:
-        """Generate a completion for a prompt plus images via Ollama.
-
-        ``images`` is a list of base64-encoded image strings (no data-URI
-        prefix), as expected by the Ollama generate API. When ``images`` is
-        empty this behaves like a text-only completion.
-        """
-        url = f"{self._base_url}/api/generate"
-        payload = {
-            "model": self._model,
-            "prompt": prompt,
-            "images": images,
-            "stream": False,
-        }
-
-        def _call() -> str:
-            try:
-                response = httpx.post(url, json=payload, timeout=self._timeout)
-                response.raise_for_status()
-                data = response.json()
-            except httpx.HTTPError as exc:
-                raise InfrastructureError(
-                    "Ollama multimodal generation request failed", details=str(exc)
-                ) from exc
-            answer = data.get("response")
-            if not isinstance(answer, str):
-                raise InfrastructureError(
-                    "Ollama response missing 'response' field",
-                    details=f"keys={list(data)}",
-                )
-            return answer.strip()
-
-        return retry_with_backoff(
-            _call,
-            max_attempts=self._max_retry_attempts,
-            base_delay=self._retry_base_delay,
-            exceptions=(InfrastructureError,),
-            operation="ollama_complete_multimodal",
->>>>>>> parent of 6ef4cb3 (updated the temperature, top P and top K parameter related configuration)
         )
 
     def health_check(self) -> bool:

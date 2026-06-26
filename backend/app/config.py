@@ -96,6 +96,15 @@ class Settings(BaseSettings):
     # requests, the dominant source of chat latency on shared hardware.
     ollama_keep_alive: str = "30m"
 
+    # LLM generation options applied to every Ollama request. A low temperature
+    # keeps answers factual and grounded for enterprise RAG.
+    llm_temperature: float = 0.1
+    llm_top_p: float = 0.9
+    llm_top_k: int = 40
+    llm_num_predict: int = 2048
+    llm_repeat_penalty: float = 1.1
+    llm_seed: int = -1
+
     # CORS
     cors_allow_origins: str = "http://localhost:8501"
 

@@ -15,7 +15,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings, get_settings
-from app.core.exceptions import InfrastructureError
+from app.core.exceptions import AppError, InfrastructureError, RepositoryError
 from app.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -57,9 +57,15 @@ def session_scope() -> Iterator[Session]:
     try:
         yield session
         session.commit()
-    except Exception:
+    except AppError:
+        # Already a typed domain error; roll back and re-raise unchanged.
         session.rollback()
         raise
+    except Exception as exc:
+        session.rollback()
+        raise RepositoryError(
+            "Database operation failed", details=str(exc)
+        ) from exc
     finally:
         session.close()
 

@@ -55,11 +55,16 @@ class EmbeddingService:
                 "FlagEmbedding is not installed", details=str(exc)
             ) from exc
         logger.info("embedding_model_loading", model=self._model_name)
-        self._model = BGEM3FlagModel(
-            self._model_name,
-            use_fp16=self._use_fp16,
-            cache_dir=self._cache_dir,
-        )
+        try:
+            self._model = BGEM3FlagModel(
+                self._model_name,
+                use_fp16=self._use_fp16,
+                cache_dir=self._cache_dir,
+            )
+        except Exception as exc:  # pragma: no cover - environment dependent
+            raise InfrastructureError(
+                "Failed to load embedding model", details=str(exc)
+            ) from exc
         return self._model
 
     def embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
@@ -70,7 +75,12 @@ class EmbeddingService:
         vectors: list[list[float]] = []
         for start in range(0, len(texts), self._batch_size):
             batch = list(texts[start : start + self._batch_size])
-            output = model.encode(batch, batch_size=self._batch_size)  # type: ignore[attr-defined]
+            try:
+                output = model.encode(batch, batch_size=self._batch_size)  # type: ignore[attr-defined]
+            except Exception as exc:
+                raise InfrastructureError(
+                    "Embedding inference failed", details=str(exc)
+                ) from exc
             dense = output["dense_vecs"] if isinstance(output, dict) else output
             vectors.extend([self._to_floats(vec) for vec in dense])
         return vectors
