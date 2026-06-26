@@ -239,13 +239,7 @@ The backend reads its settings from a file named `.env`. A template is provided.
    Copy-Item .env.example .env
    ```
 
-   > **The `.env` must exist in two places.** Settings are loaded **relative to the folder a process is started from**. The API server starts inside `backend\`, but the ingestion script (`scripts.ingest`, step 9) starts from the **repo root**. If `.env` is missing at the root, ingestion silently falls back to built-in defaults (e.g. `SQL_SERVER=localhost`, Windows auth) and fails to connect. After you finish editing `backend\.env` below, copy it to the repo root so both locations match:
-   >
-   > ```powershell
-   > Copy-Item backend\.env .env
-   > ```
-   >
-   > Re-run that copy whenever you change `backend\.env` so the two stay in sync. Both copies are git-ignored.
+   > **The `.env` must exist in two places.** Settings are loaded **relative to the folder a process is started from**. The API server starts inside `backend\` and reads `backend\.env`, but the ingestion script (`scripts.ingest`, step 9) starts from the **repo root** and reads a `.env` there. You will edit `backend\.env` next (step 2), then copy it to the repo root in **step 3** so both locations match. Both copies are git-ignored.
 
 2. Open `backend\.env` in a text editor (Notepad works) and review these key settings:
 
@@ -292,6 +286,14 @@ The backend reads its settings from a file named `.env`. A template is provided.
    > **Set `SCHEDULER_ENABLED=false`.** The shipped `.env.example` may still say `true` (a leftover from the older platform). This chatbot does not run scheduled crawling or folder monitoring, so leave the scheduler off.
 
    > **Never commit your real `.env` file to source control.** It is for your machine only.
+
+3. **Copy the finished `.env` to the repo root.** The offline ingestion script (`scripts.ingest`, step 9) runs from the **repo root** and loads its settings from a `.env` there — not from `backend\.env`. From inside `backend`, copy it up one level:
+
+   ```powershell
+   Copy-Item .env ..\.env
+   ```
+
+   Repeat this copy **every time you edit `backend\.env`** so the two stay in sync. Without a root `.env`, ingestion silently falls back to built-in defaults (`SQL_SERVER=localhost`, Windows auth) and fails to connect with a `Named Pipes Provider ... localhost` error. Both copies are git-ignored.
 
 ### 4.5 Create the data folders
 

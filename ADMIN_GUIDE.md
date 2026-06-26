@@ -41,6 +41,19 @@ cd "D:\Octave\AI training\enterprise-knowledge-hub"
 $env:PYTHONPATH = "backend"
 ```
 
+> **The `.env` file must exist at the repo root too.** Settings load relative to
+> the folder a process starts from. The API runs inside `backend\` (and reads
+> `backend\.env`), but the scripts here run from the **repo root**. If there is
+> no `.env` at the root, ingestion silently falls back to built-in defaults
+> (e.g. `SQL_SERVER=localhost`, Windows auth) and fails to connect. Copy it once,
+> and again whenever you change `backend\.env`:
+>
+> ```powershell
+> Copy-Item backend\.env .env
+> ```
+>
+> Both copies are git-ignored. See [Deployment Guide](DEPLOYMENT_GUIDE.md) §4.4.
+
 Then every command in this guide uses the backend virtual environment's Python:
 
 ```powershell

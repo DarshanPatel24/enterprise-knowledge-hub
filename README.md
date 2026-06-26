@@ -58,7 +58,7 @@ New here? Follow the [Deployment Guide](DEPLOYMENT_GUIDE.md) end to end. In shor
 
 1. Install prerequisites: Python 3.11+, ODBC Driver 18, SQL Server, Qdrant, Ollama.
 2. Create the `EnterpriseKnowledgeHub` database.
-3. Set up the backend (venv, `pip install -r requirements.txt`, copy `.env.example` → `.env`, keep `SCHEDULER_ENABLED=false`).
+3. Set up the backend (venv, `pip install -r requirements.txt`, copy `.env.example` → `.env`, keep `SCHEDULER_ENABLED=false`). Also copy `backend\.env` to the **repo root** (`Copy-Item backend\.env .env`) so the offline ingestion script finds it — see [Deployment Guide](DEPLOYMENT_GUIDE.md) §4.4.
 4. Create tables: `alembic upgrade head`.
 5. Initialize the vector store (from the repo root with `PYTHONPATH=backend`): `python -m scripts.init_qdrant`.
 6. Pull the two models: `ollama pull qwen2.5` and `ollama pull qwen2.5vl`.

@@ -334,6 +334,7 @@ Copy-Item .env.example .env          # then edit; keep SCHEDULER_ENABLED=false
 
 # --- vector store + models ---
 cd ..
+Copy-Item backend\.env .env          # ingestion runs from the repo root and needs .env here too
 $env:PYTHONPATH = "backend"
 .\backend\.venv\Scripts\python.exe -m scripts.init_qdrant
 ollama pull qwen2.5

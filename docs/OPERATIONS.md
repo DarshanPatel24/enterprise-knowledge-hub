@@ -157,6 +157,10 @@ Knowledge is loaded out of band from the chat API. Edit
 `knowledge_sources.yaml` (folders + URLs) at the repo root, then run from the
 repo root with `backend` on `PYTHONPATH`:
 
+> A `.env` must exist at the **repo root** (a copy of `backend\.env`), or
+> ingestion falls back to built-in defaults and cannot connect. See
+> [Deployment Guide](DEPLOYMENT_GUIDE.md) §4.4.
+
 ```powershell
 $env:PYTHONPATH = "backend"
 python -m scripts.ingest --dry-run      # preview without writing
