@@ -83,6 +83,11 @@ code:
 - **ingestion**: `IngestionOrchestrator`, `SemanticChunker`, `ParserDispatcher`/
   `HtmlParser`, `EmbeddingService`, `FileMonitor`, `WebCrawler`,
   `CrawlOrchestrator`. Driven by the offline `scripts.ingest` tool.
+  `WebCrawler` accepts a `scope` parameter (`domain` or `document`): `domain`
+  follows any same-domain link; `document` seeds document slugs from the start
+  publication page and restricts the BFS to those document families, blocking
+  search, faceted-filter traps, and other publications — designed for
+  documentation portals such as Fluid Topics.
 - **retrieval**: `HybridSearchService`, `Reranker`, `ContextBuilder`.
 - **generation**: `ChatGenerator` / `AnswerGenerator`, `OllamaClient`,
   `PromptTemplate`. `PromptTemplate` accepts configurable system prompts
@@ -101,7 +106,7 @@ code:
 - `scheduler.py` — `AppScheduler` registers the folder-event drain (interval)
   and daily cron jobs.
 - `ingestion_jobs.py` — `process_folder_event`, `drain_folder_events`.
-- `crawl_jobs.py` — `run_crawl_for_source`, `_write_crawl_dead_letter`.
+- `crawl_jobs.py` — `run_crawl_for_source(source_id, *, settings, vector_store, user_id, scope)`, `_write_crawl_dead_letter`. The `scope` parameter (`domain`/`document`) is threaded to `WebCrawler` and logged in `crawl_config_resolved`.
 - `reconciliation_jobs.py` — `reconcile_sql_qdrant`.
 - `cleanup_jobs.py` — `cleanup_old_processing_jobs`,
   `cleanup_resolved_failed_events`, `run_cleanup`.
@@ -130,6 +135,16 @@ skipped, changed files have their old vectors and chunks deleted and are
 re-ingested under the same document (so the index never bloats), and documents
 whose files no longer exist are pruned. Failures mark the document failed and
 raise a typed error; folder-driven failures are written to the dead-letter table.
+
+### Setup scripts (`scripts/`)
+Key helper scripts that support deployment and operations:
+
+- `scripts/ingest.py` — offline ingestion entry point; reads `knowledge_sources.yaml` (folders + URLs with `depth` and `scope`).
+- `scripts/ensure_db.py` — idempotently creates the `EnterpriseKnowledgeHub` SQL Server database (connects to `master`, bracket-quotes the `CREATE DATABASE` statement). Safe to re-run. Called by `deploy.ps1 -Mode Setup` before migrations.
+- `scripts/check_sql.py` — lightweight SQL connectivity probe; connects to `master` and runs `SELECT 1`. Used by `deploy.ps1` to validate credentials before setup proceeds.
+- `scripts/init_qdrant.py` — creates the `enterprise_chunks` Qdrant collection.
+- `scripts/smoke_test.py` — end-to-end stack health check (SQL + Qdrant + Ollama + embedding + chat round-trip).
+- `scripts/seed_roles.py`, `scripts/seed_admin.py` — idempotent data seeding.
 
 ## Retrieval & Generation Pipeline
 

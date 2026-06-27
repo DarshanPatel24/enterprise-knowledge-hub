@@ -28,7 +28,9 @@ def session() -> Iterator[Session]:
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    DocumentModel.__table__.create(engine)
+    # Create the full schema so relationship-driven operations (e.g. hard delete
+    # cascading to chunks) resolve against real tables.
+    DocumentModel.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     db = factory()
     try:
@@ -93,3 +95,53 @@ def test_list_by_source_prefix_filters_by_prefix_and_status(session: Session) ->
 
     locators = {doc.source_locator for doc in results}
     assert locators == {"C:/docs/IT/a.pdf", "C:/docs/IT/sub/b.pdf"}
+
+
+def test_list_by_source_type_and_prefix_filters_by_type(session: Session) -> None:
+    _add(
+        session,
+        locator="https://site.test/a",
+        source_type=SourceType.WEBSITE,
+    )
+    _add(
+        session,
+        locator="https://site.test/b",
+        source_type=SourceType.WEBSITE,
+    )
+    # Same prefix but a different source type must be excluded.
+    _add(
+        session,
+        locator="https://site.test/file.pdf",
+        source_type=SourceType.FILE,
+    )
+    # Website page under the prefix but soft-deleted must be excluded.
+    _add(
+        session,
+        locator="https://site.test/gone",
+        source_type=SourceType.WEBSITE,
+        status=DocumentStatus.DELETED,
+    )
+    repo = DocumentRepository(session)
+
+    results = repo.list_by_source_type_and_prefix(
+        SourceType.WEBSITE, "https://site.test/"
+    )
+
+    locators = {doc.source_locator for doc in results}
+    assert locators == {"https://site.test/a", "https://site.test/b"}
+
+
+def test_delete_hard_removes_record(session: Session) -> None:
+    model = _add(session, locator="C:/docs/purge.pdf")
+    repo = DocumentRepository(session)
+
+    repo.delete(model.id)
+
+    assert repo.get_by_id(model.id) is None
+    assert session.get(DocumentModel, model.id) is None
+
+
+def test_delete_unknown_document_is_noop(session: Session) -> None:
+    repo = DocumentRepository(session)
+
+    repo.delete(9999)  # must not raise

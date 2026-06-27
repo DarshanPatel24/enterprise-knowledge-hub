@@ -64,6 +64,21 @@ class WebsiteSourceRepository:
             model.last_crawled_at = timestamp
             self._session.flush()
 
+    def update_allowed_depth(self, source_id: int, allowed_depth: int) -> bool:
+        """Update the crawl depth for an existing source.
+
+        Used by the offline ingestion manifest to reconcile a changed ``depth:``
+        value into an already-registered source. Returns True when the stored
+        value actually changed, False when it was already current or the source
+        does not exist.
+        """
+        model = self._session.get(WebsiteSourceModel, source_id)
+        if model is None or model.allowed_depth == allowed_depth:
+            return False
+        model.allowed_depth = allowed_depth
+        self._session.flush()
+        return True
+
     def delete(self, source_id: int) -> None:
         """Remove a website source record."""
         model = self._session.get(WebsiteSourceModel, source_id)

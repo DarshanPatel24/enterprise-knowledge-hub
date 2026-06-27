@@ -109,9 +109,14 @@ def _build(mocks: dict[str, MagicMock], rrf_k: int = 60) -> HybridSearchService:
     )
 
 
-def test_item_in_both_lists_outranks_single_list_items(mocks: dict[str, MagicMock]) -> None:
+def test_item_in_both_lists_outranks_single_list_items(
+    mocks: dict[str, MagicMock],
+) -> None:
     # c1 appears in both dense and bm25; c2 dense-only; c3 bm25-only.
-    mocks["vector_store"].search.return_value = [_hit("c1", 10, 0.9), _hit("c2", 11, 0.8)]
+    mocks["vector_store"].search.return_value = [
+        _hit("c1", 10, 0.9),
+        _hit("c2", 11, 0.8),
+    ]
     mocks["chunk_repo"].bm25_search.return_value = [_chunk("c1", 10), _chunk("c3", 12)]
     mocks["doc_repo"].get_by_id.side_effect = lambda i: _document(i)
 
@@ -133,6 +138,37 @@ def test_dense_only_items_are_returned(mocks: dict[str, MagicMock]) -> None:
     assert [r.chunk_id for r in results] == ["c1"]
     assert results[0].title == "Doc 10"
     assert results[0].source_locator == "C:/docs/10.pdf"
+
+
+def test_title_falls_back_to_payload_when_document_missing(
+    mocks: dict[str, MagicMock],
+) -> None:
+    hit = VectorHit(
+        chunk_id="c9",
+        score=0.9,
+        payload={
+            "document_id": 99,
+            "content": "content c9",
+            "section_name": "Sec",
+            "page_number": 2,
+            "heading_path": "Doc > Sec",
+            "hierarchy_level": 1,
+            "parent_chunk_id": None,
+            "classification": "Internal",
+            "title": "Payload Title",
+            "source_locator": "https://site.test/page",
+        },
+    )
+    mocks["vector_store"].search.return_value = [hit]
+    mocks["chunk_repo"].bm25_search.return_value = []
+    # SQL lookup misses (e.g. transient drift); payload must still name the doc.
+    mocks["doc_repo"].get_by_id.return_value = None
+
+    service = _build(mocks)
+    results = service.search("q", user_id=5)
+
+    assert results[0].title == "Payload Title"
+    assert results[0].source_locator == "https://site.test/page"
 
 
 def test_bm25_only_items_are_returned(mocks: dict[str, MagicMock]) -> None:
@@ -204,4 +240,3 @@ def test_anonymous_user_skips_rbac_and_passes_no_filters(
     bm25_kwargs = mocks["chunk_repo"].bm25_search.call_args.kwargs
     assert bm25_kwargs["allowed_role_ids"] is None
     assert bm25_kwargs["allowed_classifications"] is None
-

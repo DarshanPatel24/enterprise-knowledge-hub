@@ -7,6 +7,8 @@ deterministically without launching a browser.
 
 from __future__ import annotations
 
+from structlog.testing import capture_logs
+
 from app.services.ingestion.web_crawler import FetchedPage, WebCrawler
 
 
@@ -34,7 +36,8 @@ def _crawler(fetch, **kwargs) -> WebCrawler:
 def test_bfs_discovers_linked_pages_within_domain() -> None:
     pages = {
         "https://site.test/": FetchedPage(
-            html="<h1>Home</h1>", title="Home",
+            html="<h1>Home</h1>",
+            title="Home",
             links=("/a", "https://site.test/b"),
         ),
         "https://site.test/a": FetchedPage(html="<h1>A</h1>", title="A", links=()),
@@ -55,7 +58,8 @@ def test_bfs_discovers_linked_pages_within_domain() -> None:
 def test_external_domains_are_not_followed() -> None:
     pages = {
         "https://site.test/": FetchedPage(
-            html="<h1>Home</h1>", title="Home",
+            html="<h1>Home</h1>",
+            title="Home",
             links=("https://evil.test/x", "/internal"),
         ),
         "https://site.test/internal": FetchedPage(
@@ -131,3 +135,123 @@ def test_max_pages_budget_is_respected() -> None:
     results = crawler.crawl("https://site.test/")
 
     assert len(results) == 2
+
+
+# --------------------------------------------------------------------------- #
+# 'document' scope
+# --------------------------------------------------------------------------- #
+def _fluidtopics_pages() -> dict[str, FetchedPage]:
+    """A Fluid Topics-like portal: one publication that links to two reader
+    documents, plus out-of-scope traps and a second publication."""
+    return {
+        # Start publication page: links to its two documents' reader pages,
+        # plus a search trap, the home page, and another publication.
+        "https://docs.test/p/PASDashboard": FetchedPage(
+            html="h",
+            title="PAS Dashboard",
+            links=(
+                "/r/en-US/Release-Notes/2025-8/1001",
+                "/r/en-US/User-Guide/2025-8/2001",
+                "/search?query=anything",
+                "/",
+                "/p/PASOTI",
+            ),
+        ),
+        # Release Notes document: a topic that links to a deeper topic in the
+        # same document and to a faceted-filter trap.
+        "https://docs.test/r/en-US/Release-Notes/2025-8/1001": FetchedPage(
+            html="h",
+            title="Release Notes",
+            links=(
+                "/r/en-US/Release-Notes/2025-8/1002",
+                "/r/en-US/Release-Notes/2025-8/1003?value-filters=foo",
+            ),
+        ),
+        "https://docs.test/r/en-US/Release-Notes/2025-8/1002": FetchedPage(
+            html="h", title="RN Topic 2", links=()
+        ),
+        # User Guide document: another in-scope document.
+        "https://docs.test/r/en-US/User-Guide/2025-8/2001": FetchedPage(
+            html="h",
+            title="User Guide",
+            links=("/r/en-US/User-Guide/2025-8/2002",),
+        ),
+        "https://docs.test/r/en-US/User-Guide/2025-8/2002": FetchedPage(
+            html="h", title="UG Topic 2", links=()
+        ),
+        # Out-of-scope pages that must never be fetched in 'document' scope.
+        "https://docs.test/search?query=anything": FetchedPage(
+            html="h", title="Search", links=()
+        ),
+        "https://docs.test/": FetchedPage(html="h", title="Home", links=()),
+        "https://docs.test/p/PASOTI": FetchedPage(
+            html="h",
+            title="PAS OTI",
+            links=("/r/en-US/Other-Doc/2025-8/9001",),
+        ),
+        "https://docs.test/r/en-US/Other-Doc/2025-8/9001": FetchedPage(
+            html="h", title="Other Doc", links=()
+        ),
+    }
+
+
+def test_document_scope_follows_only_in_document_pages() -> None:
+    crawler = _crawler(_fetcher(_fluidtopics_pages()), scope="document")
+
+    results = crawler.crawl("https://docs.test/p/PASDashboard")
+
+    urls = {r.url for r in results}
+    assert urls == {
+        "https://docs.test/p/PASDashboard",
+        "https://docs.test/r/en-US/Release-Notes/2025-8/1001",
+        "https://docs.test/r/en-US/Release-Notes/2025-8/1002",
+        "https://docs.test/r/en-US/User-Guide/2025-8/2001",
+        "https://docs.test/r/en-US/User-Guide/2025-8/2002",
+    }
+
+
+def test_document_scope_blocks_traps_and_other_publications() -> None:
+    crawler = _crawler(_fetcher(_fluidtopics_pages()), scope="document")
+
+    results = crawler.crawl("https://docs.test/p/PASDashboard")
+
+    urls = {r.url for r in results}
+    # Home, search, faceted-filter trap, the other publication, and that
+    # publication's document are all out of scope.
+    assert "https://docs.test/" not in urls
+    assert "https://docs.test/search?query=anything" not in urls
+    assert "https://docs.test/p/PASOTI" not in urls
+    assert "https://docs.test/r/en-US/Other-Doc/2025-8/9001" not in urls
+    assert all("value-filters" not in u for u in urls)
+
+
+def test_domain_scope_still_follows_everything_same_domain() -> None:
+    crawler = _crawler(_fetcher(_fluidtopics_pages()), scope="domain")
+
+    results = crawler.crawl("https://docs.test/p/PASDashboard")
+
+    urls = {r.url for r in results}
+    # Default 'domain' scope is unchanged: it wanders into the other
+    # publication and its document, which 'document' scope blocks.
+    assert "https://docs.test/p/PASOTI" in urls
+    assert "https://docs.test/r/en-US/Other-Doc/2025-8/9001" in urls
+
+
+def test_document_scope_warns_when_no_reader_links_seeded() -> None:
+    """A publication whose document links are JS-only (no <a href>) yields no
+    slugs; the crawler should warn and crawl just the start page."""
+    pages = {
+        "https://docs.test/p/PASDashboard": FetchedPage(
+            html="h", title="PAS Dashboard", links=("/p/PASOTI", "/")
+        ),
+        "https://docs.test/p/PASOTI": FetchedPage(html="h", title="OTI", links=()),
+        "https://docs.test/": FetchedPage(html="h", title="Home", links=()),
+    }
+    crawler = _crawler(_fetcher(pages), scope="document")
+
+    with capture_logs() as logs:
+        results = crawler.crawl("https://docs.test/p/PASDashboard")
+
+    urls = {r.url for r in results}
+    assert urls == {"https://docs.test/p/PASDashboard"}
+    assert any(entry["event"] == "crawl_document_scope_no_slugs" for entry in logs)

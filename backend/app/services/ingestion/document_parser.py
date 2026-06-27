@@ -86,7 +86,9 @@ class PdfParser:
         try:
             import fitz  # type: ignore[import-untyped]
         except ImportError as exc:  # pragma: no cover - environment dependent
-            raise InfrastructureError("PyMuPDF is not installed", details=str(exc)) from exc
+            raise InfrastructureError(
+                "PyMuPDF is not installed", details=str(exc)
+            ) from exc
 
         pages: list[ParsedPage] = []
         with fitz.open(file_path) as doc:
@@ -134,7 +136,9 @@ class DocxParser:
         try:
             import docx  # type: ignore[import-untyped]
         except ImportError as exc:  # pragma: no cover - environment dependent
-            raise InfrastructureError("python-docx is not installed", details=str(exc)) from exc
+            raise InfrastructureError(
+                "python-docx is not installed", details=str(exc)
+            ) from exc
 
         document = docx.Document(str(file_path))
         sections: list[ParsedSection] = []
@@ -169,12 +173,16 @@ class DocxParser:
 
         for table in document.tables:
             rows = [
-                " | ".join(cell.text.strip() for cell in row.cells) for row in table.rows
+                " | ".join(cell.text.strip() for cell in row.cells)
+                for row in table.rows
             ]
             if any(rows):
                 sections.append(
                     ParsedSection(
-                        heading="Table", level=1, content="\n".join(rows), page_number=None
+                        heading="Table",
+                        level=1,
+                        content="\n".join(rows),
+                        page_number=None,
                     )
                 )
 
@@ -198,7 +206,9 @@ class PptxParser:
         try:
             from pptx import Presentation  # type: ignore[import-untyped]
         except ImportError as exc:  # pragma: no cover - environment dependent
-            raise InfrastructureError("python-pptx is not installed", details=str(exc)) from exc
+            raise InfrastructureError(
+                "python-pptx is not installed", details=str(exc)
+            ) from exc
 
         presentation = Presentation(str(file_path))
         pages: list[ParsedPage] = []
@@ -213,7 +223,9 @@ class PptxParser:
             heading = texts[0]
             body = "\n".join(texts[1:]) if len(texts) > 1 else ""
             sections = (
-                ParsedSection(heading=heading, level=1, content=body, page_number=index),
+                ParsedSection(
+                    heading=heading, level=1, content=body, page_number=index
+                ),
             )
             pages.append(ParsedPage(page_number=index, sections=sections))
         return ParsedDocument(
@@ -236,9 +248,13 @@ class XlsxParser:
         try:
             from openpyxl import load_workbook  # type: ignore[import-untyped]
         except ImportError as exc:  # pragma: no cover - environment dependent
-            raise InfrastructureError("openpyxl is not installed", details=str(exc)) from exc
+            raise InfrastructureError(
+                "openpyxl is not installed", details=str(exc)
+            ) from exc
 
-        workbook = load_workbook(filename=str(file_path), read_only=True, data_only=True)
+        workbook = load_workbook(
+            filename=str(file_path), read_only=True, data_only=True
+        )
         pages: list[ParsedPage] = []
         for index, sheet in enumerate(workbook.worksheets, start=1):
             rows = [
@@ -250,7 +266,10 @@ class XlsxParser:
                 continue
             sections = (
                 ParsedSection(
-                    heading=sheet.title, level=1, content="\n".join(rows), page_number=index
+                    heading=sheet.title,
+                    level=1,
+                    content="\n".join(rows),
+                    page_number=index,
                 ),
             )
             pages.append(ParsedPage(page_number=index, sections=sections))
@@ -274,10 +293,14 @@ class CsvParser:
     def parse(self, file_path: Path) -> ParsedDocument:
         with file_path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.reader(handle)
-            rows = [" | ".join(cell.strip() for cell in row) for row in reader if any(row)]
+            rows = [
+                " | ".join(cell.strip() for cell in row) for row in reader if any(row)
+            ]
         heading = rows[0] if rows else None
         body = "\n".join(rows[1:]) if len(rows) > 1 else ""
-        sections = (ParsedSection(heading=heading, level=1, content=body, page_number=None),)
+        sections = (
+            ParsedSection(heading=heading, level=1, content=body, page_number=None),
+        )
         return ParsedDocument(
             title=_title_from_path(file_path),
             source_locator=str(file_path),
@@ -307,7 +330,9 @@ class HtmlParser:
         try:
             from bs4 import BeautifulSoup  # type: ignore[import-untyped]
         except ImportError as exc:  # pragma: no cover - environment dependent
-            raise InfrastructureError("beautifulsoup4 is not installed", details=str(exc)) from exc
+            raise InfrastructureError(
+                "beautifulsoup4 is not installed", details=str(exc)
+            ) from exc
 
         soup = BeautifulSoup(markup, "html.parser")
         for tag in soup(["script", "style", "noscript"]):
@@ -452,7 +477,12 @@ def _get_ocr_reader() -> object | None:
         import easyocr  # type: ignore[import-untyped]
     except ImportError:  # pragma: no cover - environment dependent
         return None
+    logger.info(
+        "ocr_reader_loading",
+        note="first run downloads EasyOCR detection+recognition models (~64MB)",
+    )
     _OCR_READER = easyocr.Reader(["en"], gpu=False)
+    logger.info("ocr_reader_loaded")
     return _OCR_READER
 
 
@@ -462,7 +492,9 @@ def _heading_level_from_style(style: str) -> int:
     return int(digits) if digits else 1
 
 
-def _sections_from_text_blocks(text: str, page_number: int | None) -> list[ParsedSection]:
+def _sections_from_text_blocks(
+    text: str, page_number: int | None
+) -> list[ParsedSection]:
     """Split a page's plain text into sections using simple heading heuristics.
 
     A line is treated as a heading when it is short, title-like, and not
@@ -497,7 +529,9 @@ def _sections_from_text_blocks(text: str, page_number: int | None) -> list[Parse
     flush()
     if not sections:
         sections.append(
-            ParsedSection(heading=None, level=0, content=text.strip(), page_number=page_number)
+            ParsedSection(
+                heading=None, level=0, content=text.strip(), page_number=page_number
+            )
         )
     return sections
 

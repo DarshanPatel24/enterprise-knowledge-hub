@@ -126,6 +126,7 @@ def upload_document(
     temp_dir = Path(settings.ingestion_temp_dir)
     temp_dir.mkdir(parents=True, exist_ok=True)
     safe_name = Path(file.filename).name
+    resolved_title = title or Path(safe_name).stem
     temp_path = temp_dir / f"{uuid.uuid4().hex}_{safe_name}"
     try:
         with temp_path.open("wb") as buffer:
@@ -133,7 +134,7 @@ def upload_document(
         acl_names, acl_ids = _acl_for_classification(resolved_classification, role_repo)
         document_id = orchestrator.ingest_file(
             temp_path,
-            title=title or Path(safe_name).stem,
+            title=resolved_title,
             classification=resolved_classification,
             acl_role_names=acl_names,
             acl_role_ids=acl_ids,
@@ -143,7 +144,11 @@ def upload_document(
         )
     finally:
         temp_path.unlink(missing_ok=True)
-    return UploadResponse(document_id=document_id, status=DocumentStatus.INDEXED.value)
+    return UploadResponse(
+        document_id=document_id,
+        title=resolved_title,
+        status=DocumentStatus.INDEXED.value,
+    )
 
 
 @router.delete("/{document_id}", status_code=204, response_class=Response)

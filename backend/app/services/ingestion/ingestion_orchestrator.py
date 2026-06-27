@@ -144,7 +144,13 @@ class IngestionOrchestrator:
                 )
 
             self._jobs.update_stage(job_id, "index")
-            self._persist_chunks(chunks, vectors, acl_role_ids)
+            self._persist_chunks(
+                chunks,
+                vectors,
+                acl_role_ids,
+                title=document.title,
+                source_locator=document.source_locator,
+            )
 
             self._documents.upsert(
                 Document(
@@ -209,13 +215,18 @@ class IngestionOrchestrator:
         chunks: list[Chunk],
         vectors: list[list[float]],
         acl_role_ids: tuple[int, ...],
+        *,
+        title: str = "",
+        source_locator: str = "",
     ) -> None:
         self._chunks.upsert_batch(chunks)
         for chunk, vector in zip(chunks, vectors, strict=True):
             self._vectors.upsert(
                 chunk_id=chunk.id,
                 vector=vector,
-                payload=_build_payload(chunk),
+                payload=_build_payload(
+                    chunk, title=title, source_locator=source_locator
+                ),
             )
             self._chunks.set_acl(chunk.id, acl_role_ids)
 
@@ -256,11 +267,16 @@ class IngestionOrchestrator:
         return digest.hexdigest()
 
 
-def _build_payload(chunk: Chunk) -> dict[str, object]:
+def _build_payload(
+    chunk: Chunk, *, title: str = "", source_locator: str = ""
+) -> dict[str, object]:
     """Build the Qdrant payload for a chunk.
 
     Includes the security fields used for pre-filtering (classification and
-    acl_roles) plus citation metadata for grounded answers.
+    acl_roles) plus citation metadata for grounded answers. The document title
+    and source locator are denormalized into the payload so the retrieval
+    projection is self-describing and citations have a name even if the SQL
+    document lookup is unavailable (SQL remains the source of truth).
     """
     return {
         "document_id": chunk.document_id,
@@ -272,4 +288,6 @@ def _build_payload(chunk: Chunk) -> dict[str, object]:
         "hierarchy_level": chunk.hierarchy_level,
         "parent_chunk_id": chunk.parent_chunk_id,
         "content": chunk.content,
+        "title": title,
+        "source_locator": source_locator,
     }

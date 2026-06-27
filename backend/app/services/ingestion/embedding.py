@@ -7,6 +7,7 @@ reused across batches. All inference is local; no content leaves the host.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 
 from app.core.exceptions import InfrastructureError
@@ -54,7 +55,17 @@ class EmbeddingService:
             raise InfrastructureError(
                 "FlagEmbedding is not installed", details=str(exc)
             ) from exc
-        logger.info("embedding_model_loading", model=self._model_name)
+        # The first load downloads ~2 GB of model weights from Hugging Face and
+        # can take several minutes. Emit explicit start/finish logs with timing
+        # so operators can distinguish a slow first download from a true stall.
+        logger.info(
+            "embedding_model_loading",
+            model=self._model_name,
+            cache_dir=self._cache_dir,
+            use_fp16=self._use_fp16,
+            note="first run downloads ~2GB; subsequent runs load from cache",
+        )
+        started = time.monotonic()
         try:
             self._model = BGEM3FlagModel(
                 self._model_name,
@@ -62,9 +73,21 @@ class EmbeddingService:
                 cache_dir=self._cache_dir,
             )
         except Exception as exc:  # pragma: no cover - environment dependent
+            logger.warning(
+                "embedding_model_load_failed",
+                model=self._model_name,
+                cache_dir=self._cache_dir,
+                elapsed_seconds=round(time.monotonic() - started, 1),
+                error=str(exc),
+            )
             raise InfrastructureError(
                 "Failed to load embedding model", details=str(exc)
             ) from exc
+        logger.info(
+            "embedding_model_loaded",
+            model=self._model_name,
+            elapsed_seconds=round(time.monotonic() - started, 1),
+        )
         return self._model
 
     def embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
@@ -72,9 +95,11 @@ class EmbeddingService:
         if not texts:
             return []
         model = self._ensure_model()
+        total = len(texts)
         vectors: list[list[float]] = []
-        for start in range(0, len(texts), self._batch_size):
+        for start in range(0, total, self._batch_size):
             batch = list(texts[start : start + self._batch_size])
+            batch_started = time.monotonic()
             try:
                 output = model.encode(batch, batch_size=self._batch_size)  # type: ignore[attr-defined]
             except Exception as exc:
@@ -83,6 +108,12 @@ class EmbeddingService:
                 ) from exc
             dense = output["dense_vecs"] if isinstance(output, dict) else output
             vectors.extend([self._to_floats(vec) for vec in dense])
+            logger.info(
+                "embedding_batch_complete",
+                processed=min(start + self._batch_size, total),
+                total=total,
+                batch_seconds=round(time.monotonic() - batch_started, 2),
+            )
         return vectors
 
     def embed_one(self, text: str) -> list[float]:

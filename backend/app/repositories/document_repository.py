@@ -59,6 +59,24 @@ class DocumentRepository:
         models = self._session.execute(stmt).scalars().all()
         return [self._to_domain(m) for m in models]
 
+    def list_by_source_type_and_prefix(
+        self, source_type: SourceType, prefix: str
+    ) -> list[Document]:
+        """Return non-deleted documents of a source type under a locator prefix.
+
+        Used by website reconciliation to find crawled pages that belong to a
+        registered site (their page URL starts with the site's base URL) so
+        pages removed from the site can be pruned from both stores.
+        """
+        stmt = (
+            select(DocumentModel)
+            .where(DocumentModel.source_type == source_type.value)
+            .where(DocumentModel.source_locator.startswith(prefix, autoescape=True))
+            .where(DocumentModel.status != DocumentStatus.DELETED.value)
+        )
+        models = self._session.execute(stmt).scalars().all()
+        return [self._to_domain(m) for m in models]
+
     def list_by_status(self, status: DocumentStatus) -> list[Document]:
         """Return documents filtered by status."""
         stmt = select(DocumentModel).where(DocumentModel.status == status.value)
@@ -91,6 +109,18 @@ class DocumentRepository:
         if model is not None:
             model.status = DocumentStatus.DELETED.value
             model.modified_at = datetime.now(UTC)
+            self._session.flush()
+
+    def delete(self, document_id: int) -> None:
+        """Permanently remove a document record (hard delete).
+
+        Callers are responsible for removing the document's chunks and vectors
+        first so the SQL system of record and the Qdrant projection stay
+        consistent.
+        """
+        model = self._session.get(DocumentModel, document_id)
+        if model is not None:
+            self._session.delete(model)
             self._session.flush()
 
     def _to_domain(self, model: DocumentModel) -> Document:

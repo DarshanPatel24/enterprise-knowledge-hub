@@ -134,6 +134,8 @@ class HybridSearchService:
                 "hierarchy_level": chunk.hierarchy_level,
                 "parent_chunk_id": chunk.parent_chunk_id,
                 "classification": chunk.classification.value,
+                "title": "",
+                "source_locator": "",
             }
         for hit in dense:
             if hit.chunk_id in meta:
@@ -148,6 +150,8 @@ class HybridSearchService:
                 "hierarchy_level": int(payload.get("hierarchy_level", 0) or 0),
                 "parent_chunk_id": payload.get("parent_chunk_id"),
                 "classification": str(payload.get("classification", "") or ""),
+                "title": str(payload.get("title", "") or ""),
+                "source_locator": str(payload.get("source_locator", "") or ""),
             }
         return meta
 
@@ -172,7 +176,9 @@ class HybridSearchService:
         fields: dict[str, object],
         document: Document | None,
     ) -> SearchCandidate:
-        classification_value = str(fields["classification"]) or Classification.INTERNAL.value
+        classification_value = (
+            str(fields["classification"]) or Classification.INTERNAL.value
+        )
         return SearchCandidate(
             chunk_id=chunk_id,
             document_id=int(fields["document_id"]),
@@ -184,7 +190,11 @@ class HybridSearchService:
             hierarchy_level=int(fields["hierarchy_level"]),
             parent_chunk_id=fields["parent_chunk_id"],  # type: ignore[arg-type]
             classification=Classification(classification_value),
-            title=document.title if document else "",
-            source_locator=document.source_locator if document else "",
+            title=document.title if document else str(fields.get("title", "") or ""),
+            source_locator=(
+                document.source_locator
+                if document
+                else str(fields.get("source_locator", "") or "")
+            ),
             source_type=document.source_type if document else SourceType.FILE,
         )

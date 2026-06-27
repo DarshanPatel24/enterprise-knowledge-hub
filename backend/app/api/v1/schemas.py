@@ -77,6 +77,7 @@ class UploadResponse(BaseModel):
     """Result of a document upload/ingestion request."""
 
     document_id: int
+    title: str
     status: str
 
 

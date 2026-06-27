@@ -103,7 +103,11 @@ folders:
 
 ### 3.2 Assigning multiple website sources (URLs)
 
-Add one entry per page under `urls:`. `depth` controls how many link-hops the crawler follows from that page.
+Add one entry per page under `urls:`. Two fields control how the crawler behaves for each source.
+
+#### `depth` — how many link-hops to follow
+
+`depth` controls how many link-hops the crawler follows from that page.
 
 ```yaml
 urls:
@@ -113,7 +117,35 @@ urls:
     depth: 2          # this page plus pages it links to, two hops deep
 ```
 
-- Start with `depth: 1` and increase carefully — depth grows the number of pages quickly.
+- Start with `depth: 1` and increase carefully — each extra hop can multiply the number of pages.
+- `depth` is independent of `scope` — you can use any depth with either scope value.
+
+#### `scope` — how far the crawler may wander from the start URL
+
+`scope` limits *which* links the crawler will follow, regardless of depth. Two values are supported:
+
+| Value | Behaviour |
+|-------|-----------|
+| `domain` | *(default)* Follow any link on the same domain. Suitable for most intranets and product wikis. |
+| `document` | Stay inside the document(s) the start page links to. Blocks the portal home, search pages, faceted-filter traps, and links to other publications. Designed for documentation portals (e.g. Fluid Topics) where the start URL is a publication landing page that links to one or more reader documents. |
+
+```yaml
+urls:
+  # General intranet: follow anything on the same host
+  - url: "https://intranet.example.com/support/docs"
+    depth: 2
+    # scope: domain   ← omit for the default
+
+  # Fluid Topics documentation portal: stay inside the linked documents only
+  - url: "https://docs.example.com/p/ProductGuide"
+    depth: 10
+    scope: document
+```
+
+> **When to use `scope: document`:** use it when your start URL is a publication or catalogue page that links out to multiple reader documents, and you only want the content of *those* documents — not search results, the site home page, or other publications. Without it, the crawler follows every link it finds and can pick up hundreds of unrelated pages.
+
+> **How `document` scope works:** it reads the links on the start page (depth 0), records which document families they belong to (by the document identifier in each reader URL), and then only follows pages that belong to those families. If the start page exposes its document links only via JavaScript (no `<a href>` elements), the crawler logs a warning (`crawl_document_scope_no_slugs`) and crawls only the start page — a sign to check the URL in a browser.
+
 - Crawl behavior (timeout, rate limit, max pages, user-agent) is controlled by the `CRAWLER_*` settings in `backend\.env`.
 - Treat crawled pages as **untrusted input**: only list URLs you trust.
 
@@ -374,6 +406,7 @@ Common causes and fixes:
 |---------|--------------|-----|
 | `failed` count > 0 for a document | Corrupt file, password-protected PDF, or unsupported content | Open/repair the file; remove it from the source folder if it cannot be parsed. |
 | A URL fails to ingest | Page did not load within the timeout, or blocked the crawler | Lower `depth`; confirm the URL loads in a browser; adjust `CRAWLER_TIMEOUT_MS`. |
+| Crawl visits irrelevant pages or wanders into other publications / search / the site home | Default `domain` scope follows all same-domain links, including portal home, search, and unrelated publications | Add `scope: document` to that URL entry in `knowledge_sources.yaml` (§3.2). The crawler will stay inside the documents the start page links to and block search, home, and other publications. |
 | Everything `skipped`, nothing new | Files unchanged since last run | Expected — edit a file or add a source to see changes. |
 | Counts look right but chat says "could not find" | Question doesn't match ingested content, or backend not restarted after first ingest | Confirm the relevant source is in the YAML and ingested; rephrase the question. |
 | First question after idle is slow | Ollama is loading the model into memory | Expected on the first call; keep models resident with `OLLAMA_KEEP_ALIVE` and send a warm-up question after startup (§8.5). |

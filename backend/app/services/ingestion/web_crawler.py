@@ -15,7 +15,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlparse, urlunparse
+from urllib.parse import ParseResult, urljoin, urlparse, urlunparse
 
 from app.core.logger import get_logger
 
@@ -57,6 +57,7 @@ class WebCrawler:
         user_agent: str = "EnterpriseKnowledgeHub/1.0",
         max_pages: int = 500,
         render_wait_ms: int = 15000,
+        scope: str = "domain",
         page_fetcher: PageFetcher | None = None,
     ) -> None:
         self._max_depth = max_depth
@@ -65,7 +66,11 @@ class WebCrawler:
         self._user_agent = user_agent
         self._max_pages = max_pages
         self._render_wait_ms = render_wait_ms
+        self._scope = scope
         self._page_fetcher = page_fetcher
+        # Per-crawl state (reset on each crawl); used only by 'document' scope.
+        self._start_path = ""
+        self._allowed_doc_slugs: set[str] = set()
 
     def crawl(self, start_url: str) -> list[CrawlResult]:
         """Crawl from ``start_url`` and return all discovered pages."""
@@ -79,6 +84,15 @@ class WebCrawler:
         start = self._normalize_url(start_url, start_url)
         if start is None:
             return []
+
+        # Reset per-crawl 'document' scope state. When the start URL is itself a
+        # reader page, seed its own document slug so its TOC topics are in scope.
+        self._start_path = urlparse(start).path
+        self._allowed_doc_slugs = set()
+        if self._scope == "document":
+            start_slug = self._doc_slug(self._start_path)
+            if start_slug is not None:
+                self._allowed_doc_slugs.add(start_slug)
 
         queue: deque[tuple[str, str | None, int]] = deque([(start, None, 0)])
         visited: set[str] = set()
@@ -97,6 +111,7 @@ class WebCrawler:
                 page = fetch(url)
             except Exception as exc:  # noqa: BLE001 - skip bad page, continue crawl
                 logger.warning("crawl_page_failed", url=url, error=str(exc))
+                print(f"  [crawl] SKIP (fetch error) | {url}", flush=True)
                 continue
 
             results.append(
@@ -108,15 +123,33 @@ class WebCrawler:
                     depth=depth,
                 )
             )
+            logger.info(
+                "crawl_page_fetched",
+                url=url,
+                depth=depth,
+                page_number=len(results),
+                queued=len(queue),
+            )
+            print(
+                f"  [crawl] page={len(results):>4}  depth={depth}  queued={len(queue):>4}  {url}",
+                flush=True,
+            )
 
             if depth >= self._max_depth:
                 continue
+
+            # In 'document' scope, the start page (a publication) defines which
+            # document families are in scope: record the slug of every reader it
+            # links to before deciding which children to follow.
+            if self._scope == "document" and depth == 0:
+                self._seed_document_slugs(url, page.links, allowed_domain)
+
             for href in page.links:
                 child = self._normalize_url(url, href)
                 if (
                     child is not None
                     and child not in visited
-                    and self._is_allowed(child, allowed_domain)
+                    and self._link_allowed(child, allowed_domain)
                 ):
                     queue.append((child, url, depth + 1))
 
@@ -127,6 +160,92 @@ class WebCrawler:
     def _is_allowed(url: str, allowed_domain: str) -> bool:
         """Return True only for URLs on the same domain as the start URL."""
         return urlparse(url).netloc == allowed_domain
+
+    def _link_allowed(self, url: str, allowed_domain: str) -> bool:
+        """Decide whether a discovered link is in scope for this crawl.
+
+        ``domain`` scope (default) follows any same-domain link. ``document``
+        scope keeps the crawl inside the document(s) the start page points at:
+        it follows only reader/content pages whose document slug was seeded from
+        the start page (or the start reader itself) and the start publication
+        page, while rejecting the portal home, search, faceted-filter traps,
+        and links to other publications.
+        """
+        parsed = urlparse(url)
+        if parsed.netloc != allowed_domain:
+            return False
+        if self._scope == "domain":
+            return True
+        # 'document' scope below.
+        if self._is_trap(parsed):
+            return False
+        slug = self._doc_slug(parsed.path)
+        if slug is not None:
+            return slug in self._allowed_doc_slugs
+        # A publication page is only in scope if it is the start page itself;
+        # links to other publications are rejected so the crawl cannot wander.
+        if parsed.path.startswith("/p/"):
+            return parsed.path == self._start_path
+        # Everything else (home, search, account, other sections) is out of scope.
+        return False
+
+    def _seed_document_slugs(
+        self, base: str, links: tuple[str, ...], allowed_domain: str
+    ) -> None:
+        """Record the document slugs of every reader link on the start page.
+
+        Logs a warning if none are found, which usually means the publication
+        page exposes its documents only via JavaScript (no ``<a href>``), so
+        ``document`` scope would crawl just the start page.
+        """
+        for href in links:
+            child = self._normalize_url(base, href)
+            if child is None:
+                continue
+            parsed = urlparse(child)
+            if parsed.netloc != allowed_domain:
+                continue
+            slug = self._doc_slug(parsed.path)
+            if slug is not None:
+                self._allowed_doc_slugs.add(slug)
+        if not self._allowed_doc_slugs:
+            logger.warning(
+                "crawl_document_scope_no_slugs",
+                start_url=base,
+                note=(
+                    "no reader (/r/) links found on the start page; document "
+                    "scope will crawl only the start page"
+                ),
+            )
+
+    @staticmethod
+    def _doc_slug(path: str) -> str | None:
+        """Return the document slug from a Fluid Topics reader path, else None.
+
+        Reader paths look like ``/r/<lang>/<DocSlug>/<version>/<topicId>``; the
+        slug identifies the document a topic belongs to.
+        """
+        parts = [segment for segment in path.split("/") if segment]
+        if len(parts) >= 3 and parts[0] == "r":
+            return parts[2]
+        return None
+
+    @staticmethod
+    def _is_trap(parsed: ParseResult) -> bool:
+        """Return True for portal home / search / faceted-filter URLs.
+
+        These generate near-infinite permutations (or navigate away from the
+        document) and must never be followed in ``document`` scope.
+        """
+        path = parsed.path.lower()
+        query = parsed.query.lower()
+        if path in ("", "/"):
+            return True
+        if path.startswith("/search"):
+            return True
+        if "value-filters" in query:
+            return True
+        return False
 
     @staticmethod
     def _normalize_url(base: str, href: str) -> str | None:
@@ -157,7 +276,7 @@ class WebCrawler:
             return
         try:
             page.wait_for_load_state("networkidle", timeout=self._timeout_ms)  # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001 - best effort; continue to content poll
+        except Exception:  # noqa: BLE001, S110 - best effort; continue to content poll
             pass
 
         deadline = time.monotonic() + (self._render_wait_ms / 1000.0)
@@ -194,7 +313,11 @@ class WebCrawler:
                 def fetch(url: str) -> FetchedPage:
                     page = self._context.new_page()
                     try:
-                        page.goto(url, timeout=crawler._timeout_ms, wait_until="domcontentloaded")
+                        page.goto(
+                            url,
+                            timeout=crawler._timeout_ms,
+                            wait_until="domcontentloaded",
+                        )
                         crawler._wait_for_render(page)
                         html = page.content()
                         title = page.title()

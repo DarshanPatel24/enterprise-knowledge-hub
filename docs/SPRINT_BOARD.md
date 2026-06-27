@@ -540,3 +540,43 @@ baseline above:
 Classification labels are retained as **ingestion-time metadata** only; they are
 no longer a query-time access gate. The `RBACService`/`AuditService` code remains
 in the repository but is off the anonymous chat path.
+
+---
+
+## Post-Sprint Delivery (2026-06-27)
+
+Operational improvements and crawler scoping shipped outside the sprint cadence.
+
+### A — Per-source crawler `scope` field
+
+Prevents documentation-portal crawls from wandering into unrelated publications, the portal home, search pages, and faceted-filter traps.
+
+**Changed files:**
+- `knowledge_sources.yaml` — added `scope: document` to all four Fluid Topics sources; compatibilitymatrix sources use the default `domain`.
+- `scripts/ingest.py` (`UrlConfig`) — new `scope: str = "domain"` field; validated (`domain`/`document`) in `_load_config`; included in dry-run log.
+- `backend/app/services/ingestion/web_crawler.py` — `WebCrawler.__init__` accepts `scope`; `_run_bfs` resets per-crawl state, seeds document slugs at depth 0 in `document` mode, calls `_link_allowed` instead of `_is_allowed`; new helpers `_link_allowed`, `_seed_document_slugs`, `_doc_slug`, `_is_trap`; warning logged (`crawl_document_scope_no_slugs`) when no reader links are found at depth 0.
+- `backend/app/jobs/crawl_jobs.py` — `run_crawl_for_source` accepts `scope` param; threads it to `WebCrawler`; included in `crawl_config_resolved` log.
+- `backend/tests/unit/test_web_crawler.py` — 5 new `document`-scope tests (follows in-document pages only; blocks traps + other publications; `domain` scope unchanged; zero-slug warning via `structlog.testing.capture_logs`).
+
+**Test delta:** 5 new unit tests. Suite: 176 passed.
+
+### B — Deploy automation fixes
+
+Closed gaps where `deploy.ps1 -Mode Setup` could fail on a fresh machine and where crawl logs appeared to stall.
+
+**Changed files:**
+- `scripts/ensure_db.py` (NEW) — idempotent `EnterpriseKnowledgeHub` database creation; connects to `master`, validates DB name regex, prints `DATABASE_CREATED`/`DATABASE_EXISTS`.
+- `scripts/check_sql.py` (NEW) — SQL connectivity probe against `master`; replaces a fragile inline PowerShell `-c` one-liner.
+- `deploy/EKH.Common.psm1` — `Invoke-EkhPython -PassThruOutput` now uses `2>&1` to merge stderr (structured JSON crawl logs) into the live output stream, fixing the "stuck at ingestion" symptom where logs appeared only at the end. Also sets `PYTHONUNBUFFERED=1`. `Test-SqlConnection` now calls `scripts.check_sql` against `master`.
+- `deploy.ps1` — Phase 4 (`Invoke-PhaseMigrations`) runs `ensure_db` before Alembic; Phase 3 (`Invoke-PhaseEnv`) error guidance updated; `Invoke-PhaseModels` Ollama model regex fixed (`\s:` suffix) to prevent `qwen2.5` matching `qwen2.5vl`; `Invoke-Start` adds a non-fatal SQL Server reachability check and uses venv Python for the frontend dependency install and Streamlit launch.
+
+### C — `.env` tuning
+
+Raised operational defaults in `backend/.env` (and the repo-root copy) to suit large documentation-portal crawls:
+
+| Setting | Old default (code) | New `.env` value |
+|---------|--------------------|-----------------|
+| `CRAWLER_MAX_DEPTH` | `3` | `10` |
+| `CRAWLER_MAX_PAGES_PER_RUN` | `500` | `5000` |
+| `OLLAMA_TIMEOUT_SECONDS` | `120` | `500` |
+| `CRAWLER_RENDER_WAIT_MS` | `15000` | `8000` |

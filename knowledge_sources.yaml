@@ -13,41 +13,38 @@
 #   unchanged files are skipped. Files removed from a folder are pruned from the
 #   knowledge base (disable with --no-prune).
 # - URL ingestion registers each URL as a crawl source and runs a crawl.
+# - `scope` controls how far a crawl may wander from the start URL:
+#     domain   (default) follow any link on the same domain.
+#     document keep the crawl inside the document(s) the start page links to
+#              (Fluid Topics reader pages), so it does not jump to other
+#              publications, the portal home, search, or faceted-filter traps.
 
 default_classification: Internal
 
 folders:
+  # PUT YOUR FOLDER PATH HERE. Use forward slashes so you do not have to escape
+  # backslashes, e.g.   - path: "C:/path/to/your/documents"
+  # Add one "- path:" entry per folder; each is scanned recursively. Replace the
+  # example path below with your own (or delete it if you have no local folders).
   - path: "D:/Octave/AI training/test"
     # classification: Confidential   # optional per-folder override
 
 urls:
-  - url: "https://docs.hexagonali.com/r/en-US/Integrity-Help/2025-8/1406726"
-    depth: 3
-  - url: "https://docs.hexagonali.com/r/en-US/Integrity-Installation-Guide/2025-8/1407484"
-    depth: 3
-  - url: "https://docs.hexagonali.com/r/en-US/Integrity-Release-Notes/2025-8/1407552"
-    depth: 3
-  - url: "https://docs.hexagonali.com/r/en-US/PlantState-Integrity-Installation-Guide/2025-10.1/1375050"
-    depth: 3
-  - url: "https://docs.hexagonali.com/r/en-US/PlantState-Integrity-Help/2025-10.1/1376403"
-    depth: 3
-  - url: "https://docs.hexagonali.com/r/en-US/PlantState-Integrity-Release-Notes/2025-10.1/1395434"
-    depth: 3
-  - url: "https://docs.hexagonali.com/r/en-US/PAS-Dashboard-for-PSI-and-Integrity-Release-Notes/2025-8/1407238"
-    depth: 3
-  - url: "https://docs.hexagonali.com/r/en-US/PAS-Dashboard-for-PSI-and-Integrity-User-Guide/2025-8/1406983"
-    depth: 3
-  - url: "https://docs.hexagonali.com/r/en-US/ICS-Integrity-Help/2025-8/1409647"
-    depth: 3
-  - url: "https://docs.hexagonali.com/r/en-US/ICS-Integrity-Installation-Guide/2025-8/1409648"
-    depth: 3
-  - url: "https://docs.hexagonali.com/r/en-US/ICS-Integrity-Release-Notes/2025-8/1484400"
-    depth: 3
-  - url: "https://docs.hexagonali.com/r/en-US/ICS-Integrity-Release-Notes/2025-8/1484400"
-    depth: 3
+  - url: "https://hexagonppm.fluidtopics.net/p/PASDashboard"
+    depth: 5
+    scope: document
+  - url: "https://hexagonppm.fluidtopics.net/p/PASOTI"
+    depth: 5
+    scope: document
+  - url: "https://hexagonppm.fluidtopics.net/p/PASICS"
+    depth: 5
+    scope: document
+  - url: "https://hexagonppm.fluidtopics.net/p/PASPSI"
+    depth: 5
+    scope: document
   - url: "https://compatibilitymatrix.hexagonali.com/Reports/Version/198/1390?selectedProductPillarID=4"
-    depth: 3
+    depth: 5
   - url: "https://compatibilitymatrix.hexagonali.com/Reports/Version/122/1227?selectedProductPillarID=3"
-    depth: 3
+    depth: 5
   - url: "https://compatibilitymatrix.hexagonali.com/Reports/Version/123/1145?selectedProductPillarID=3"
-    depth: 3
+    depth: 5

@@ -114,6 +114,7 @@ def _build(mocks: dict[str, MagicMock]) -> CrawlOrchestrator:
         classification=Classification.INTERNAL,
         acl_role_names=("Admin",),
         acl_role_ids=(1,),
+        source_cleanup=mocks.get("cleanup"),
     )
 
 
@@ -212,3 +213,48 @@ def test_page_failure_does_not_abort_crawl(mocks: dict[str, MagicMock]) -> None:
     mocks["crawl_job_repo"].mark_succeeded.assert_called_once_with(53, 2)
     # Only the good page produced vector writes.
     assert mocks["vector_store"].upsert.call_count == 1
+
+
+def test_stale_pages_pruned_on_recrawl(mocks: dict[str, MagicMock]) -> None:
+    cleanup = MagicMock()
+    cleanup.reconcile_site_pages.return_value = 1
+    mocks["cleanup"] = cleanup
+    mocks["source_repo"].get_by_id.return_value = _source()
+    mocks["crawl_job_repo"].create.return_value = 60
+    mocks["crawler"].crawl.return_value = [
+        _result("https://site.test/"),
+        _result("https://site.test/a"),
+    ]
+    mocks["doc_repo"].get_by_content_hash.return_value = None
+    mocks["doc_repo"].upsert.side_effect = lambda doc: _document(
+        doc.id or 7, doc.status, doc.source_locator
+    )
+    mocks["parser"].parse_from_string.return_value = MagicMock()
+    mocks["chunker"].chunk_document.return_value = [_chunk("c1", 7)]
+    mocks["embedder"].embed_batch.return_value = [[0.1, 0.2, 0.3]]
+
+    orchestrator = _build(mocks)
+    orchestrator.run_crawl(1)
+
+    cleanup.reconcile_site_pages.assert_called_once()
+    args, _kwargs = cleanup.reconcile_site_pages.call_args
+    assert args[0] == "https://site.test/"
+    # The keep-set is exactly the URLs discovered this run.
+    assert args[1] == {"https://site.test/", "https://site.test/a"}
+
+
+def test_no_cleanup_means_no_pruning(mocks: dict[str, MagicMock]) -> None:
+    mocks["source_repo"].get_by_id.return_value = _source()
+    mocks["crawl_job_repo"].create.return_value = 61
+    mocks["crawler"].crawl.return_value = [_result("https://site.test/")]
+    mocks["doc_repo"].get_by_content_hash.return_value = None
+    mocks["doc_repo"].upsert.side_effect = lambda doc: _document(
+        doc.id or 7, doc.status, doc.source_locator
+    )
+    mocks["parser"].parse_from_string.return_value = MagicMock()
+    mocks["chunker"].chunk_document.return_value = [_chunk("c1", 7)]
+    mocks["embedder"].embed_batch.return_value = [[0.1, 0.2, 0.3]]
+
+    orchestrator = _build(mocks)
+    # Must not raise even though no cleanup service is wired.
+    assert orchestrator.run_crawl(1) == 61

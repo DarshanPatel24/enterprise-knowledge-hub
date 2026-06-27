@@ -26,6 +26,7 @@ from app.services.ingestion.chunking import SemanticChunker
 from app.services.ingestion.document_parser import HtmlParser
 from app.services.ingestion.embedding import EmbeddingService
 from app.services.ingestion.ingestion_orchestrator import _build_payload
+from app.services.ingestion.source_cleanup import SourceCleanupService
 from app.services.ingestion.web_crawler import CrawlResult, WebCrawler
 from app.services.security.audit_service import AuditService
 
@@ -52,6 +53,7 @@ class CrawlOrchestrator:
         classification: Classification,
         acl_role_names: tuple[str, ...],
         acl_role_ids: tuple[int, ...],
+        source_cleanup: SourceCleanupService | None = None,
     ) -> None:
         self._crawler = crawler
         self._parser = html_parser
@@ -67,6 +69,7 @@ class CrawlOrchestrator:
         self._classification = classification
         self._acl_role_names = acl_role_names
         self._acl_role_ids = acl_role_ids
+        self._cleanup = source_cleanup
 
     def run_crawl(self, source_id: int, *, user_id: int | None = None) -> int:
         """Crawl a registered website source and ingest discovered pages.
@@ -76,32 +79,59 @@ class CrawlOrchestrator:
         """
         source = self._sources.get_by_id(source_id)
         if source is None:
-            raise NotFoundError(
-                "Website source not found", details=f"source_id={source_id}"
-            )
+            raise NotFoundError("Website source not found", details=f"source_id={source_id}")
 
         job_id = self._crawl_jobs.create(source_id)
         self._crawl_jobs.mark_running(job_id)
 
         try:
             results = self._crawler.crawl(source.base_url)
+            print(
+                f"\n  [embed] Crawl finished \u2014 {len(results)} pages discovered"
+                f" for {source.base_url}  Starting embed+index...",
+                flush=True,
+            )
+            logger.info(
+                "crawl_phase_complete",
+                source_id=source_id,
+                page_count=len(results),
+            )
             indexed_count = 0
-            for result in results:
+            for i, result in enumerate(results, 1):
+                print(
+                    f"  [index] {i}/{len(results)}  {result.url}",
+                    flush=True,
+                )
                 if self._ingest_page(result, user_id=user_id):
                     indexed_count += 1
+
+            # Reconcile removals: pages that disappeared from the site since the
+            # last crawl are purged from both stores so stale content does not
+            # linger. ``results`` holds every page discovered this run (changed
+            # or unchanged), so anything indexed under the site but absent here
+            # is no longer published.
+            pruned_count = 0
+            if self._cleanup is not None:
+                keep = {result.url for result in results}
+                pruned_count = self._cleanup.reconcile_site_pages(
+                    source.base_url, keep, user_id=user_id
+                )
 
             self._crawl_jobs.mark_succeeded(job_id, len(results))
             self._sources.update_last_crawled(source_id, datetime.now(UTC))
             self._audit.log_crawl(
                 user_id=user_id,
                 source_id=str(source_id),
-                details=f"discovered={len(results)} indexed={indexed_count}",
+                details=(
+                    f"discovered={len(results)} indexed={indexed_count} " f"pruned={pruned_count}"
+                ),
             )
             logger.info(
                 "crawl_run_complete",
                 source_id=source_id,
                 discovered=len(results),
                 indexed=indexed_count,
+                pruned=pruned_count,
             )
             return job_id
         except AppError as exc:
@@ -168,7 +198,12 @@ class CrawlOrchestrator:
                     details=f"chunks={len(chunks)} vectors={len(vectors)}",
                 )
 
-            self._persist_chunks(chunks, vectors)
+            self._persist_chunks(
+                chunks,
+                vectors,
+                title=document.title,
+                source_locator=document.source_locator,
+            )
 
             self._documents.upsert(
                 Document(
@@ -198,13 +233,18 @@ class CrawlOrchestrator:
             return False
 
     def _persist_chunks(
-        self, chunks: list[Chunk], vectors: list[list[float]]
+        self,
+        chunks: list[Chunk],
+        vectors: list[list[float]],
+        *,
+        title: str = "",
+        source_locator: str = "",
     ) -> None:
         self._chunks.upsert_batch(chunks)
         for chunk, vector in zip(chunks, vectors, strict=True):
             self._vectors.upsert(
                 chunk_id=chunk.id,
                 vector=vector,
-                payload=_build_payload(chunk),
+                payload=_build_payload(chunk, title=title, source_locator=source_locator),
             )
             self._chunks.set_acl(chunk.id, self._acl_role_ids)

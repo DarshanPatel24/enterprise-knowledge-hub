@@ -29,6 +29,7 @@ from app.dependencies import (
     get_crawl_job_repository,
     get_current_principal,
     get_folder_source_repository,
+    get_source_cleanup_service,
     get_user_repository,
     get_vector_store,
     get_website_source_repository,
@@ -41,6 +42,7 @@ from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.repositories.folder_source_repository import FolderSourceRepository
 from app.repositories.user_repository import UserRepository
 from app.repositories.website_source_repository import WebsiteSourceRepository
+from app.services.ingestion.source_cleanup import SourceCleanupService
 
 logger = get_logger(__name__)
 
@@ -113,9 +115,7 @@ def create_website(
             "base_url must be an absolute HTTPS URL", details=request.base_url
         )
     if source_repo.get_by_base_url(request.base_url) is not None:
-        raise ValidationError(
-            "Website source already exists", details=request.base_url
-        )
+        raise ValidationError("Website source already exists", details=request.base_url)
     source = source_repo.create(
         base_url=request.base_url,
         allowed_depth=request.allowed_depth,
@@ -128,13 +128,21 @@ def create_website(
 def delete_website(
     source_id: int,
     principal: Principal | None = Depends(get_current_principal),
+    user_repo: UserRepository = Depends(get_user_repository),
     source_repo: WebsiteSourceRepository = Depends(get_website_source_repository),
+    cleanup: SourceCleanupService = Depends(get_source_cleanup_service),
 ) -> Response:
-    """Remove a registered website crawl source."""
-    _require_principal(principal)
+    """Remove a website source and hard-delete all of its crawled content.
+
+    Deleting a source cascades to the pages it crawled: their documents, chunks,
+    and vectors are removed from SQL and Qdrant so no orphaned content lingers.
+    """
+    caller = _require_principal(principal)
     if source_repo.get_by_id(source_id) is None:
-        raise NotFoundError("Website source not found", details=f"source_id={source_id}")
-    source_repo.delete(source_id)
+        raise NotFoundError(
+            "Website source not found", details=f"source_id={source_id}"
+        )
+    cleanup.purge_website_source(source_id, user_id=_resolve_user_id(caller, user_repo))
     return Response(status_code=204)
 
 
@@ -156,7 +164,9 @@ def trigger_crawl(
     caller = _require_principal(principal)
     source = source_repo.get_by_id(source_id)
     if source is None:
-        raise NotFoundError("Website source not found", details=f"source_id={source_id}")
+        raise NotFoundError(
+            "Website source not found", details=f"source_id={source_id}"
+        )
     user_id = _resolve_user_id(caller, user_repo)
     background_tasks.add_task(
         run_crawl_for_source,
@@ -169,9 +179,7 @@ def trigger_crawl(
     return TriggerCrawlResponse(job_id=0, status=JobStatus.QUEUED.value)
 
 
-@router.get(
-    "/websites/{source_id}/jobs", response_model=list[CrawlJobResponse]
-)
+@router.get("/websites/{source_id}/jobs", response_model=list[CrawlJobResponse])
 def list_crawl_jobs(
     source_id: int,
     principal: Principal | None = Depends(get_current_principal),
@@ -181,7 +189,9 @@ def list_crawl_jobs(
     """List crawl jobs for a website source, newest first."""
     _require_principal(principal)
     if source_repo.get_by_id(source_id) is None:
-        raise NotFoundError("Website source not found", details=f"source_id={source_id}")
+        raise NotFoundError(
+            "Website source not found", details=f"source_id={source_id}"
+        )
     return [_to_job_response(j) for j in crawl_job_repo.list_by_source(source_id)]
 
 

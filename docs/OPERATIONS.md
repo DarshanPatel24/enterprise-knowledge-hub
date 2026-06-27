@@ -60,7 +60,7 @@ overridden by environment variables or a `.env` file. Key settings:
 | `ollama_model` | `qwen2.5` (chat) |
 | `ollama_vision_model` | `qwen2.5vl` (image input) |
 | `ollama_keep_alive` | `30m` (model resident time; `-1` keeps it loaded) |
-| `ollama_timeout_seconds` | `120` |
+| `ollama_timeout_seconds` | `500` |
 
 ### LLM generation options
 | Setting | Default | Operational guidance |
@@ -99,6 +99,18 @@ overridden by environment variables or a `.env` file. Key settings:
 | `reconciliation_hour` | `3` | Daily SQL↔Qdrant reconciliation (only if enabled). |
 | `cleanup_hour` | `4` | Daily retention cleanup (only if enabled). |
 | `cleanup_retention_days` | `90` | Age threshold for cleanup. |
+
+### Web crawler
+Controls the offline ingestion crawler (`scripts.ingest` URL sources). These settings apply per-crawl-run; the `scope` field in `knowledge_sources.yaml` is separate and controls which links are followed (see the [Admin Guide §3.2](../ADMIN_GUIDE.md#32-assigning-multiple-website-sources-urls)).
+
+| Setting | Default | Notes |
+|---------|---------|-------|
+| `crawler_timeout_ms` | `30000` | Per-page navigation timeout (ms). Raise for slow / JS-heavy pages. |
+| `crawler_rate_limit_seconds` | `0.5` | Polite delay between page fetches. |
+| `crawler_max_depth` | `3` | Maximum link-hop depth. The shipped `.env` overrides this to **`10`** for documentation portals with deep topic trees. |
+| `crawler_max_pages_per_run` | `500` | Page budget per source URL. The shipped `.env` overrides this to **`5000`**. Once reached, the crawl stops cleanly (no error) — remaining queued URLs are silently dropped. |
+| `crawler_user_agent` | `EnterpriseKnowledgeHub/1.0` | HTTP `User-Agent` sent with every request. |
+| `crawler_render_wait_ms` | `15000` | Extra wait (ms) for JavaScript-rendered (SPA) pages after DOM load. The shipped `.env` overrides this to **`8000`**. Set to `0` to disable. |
 
 ## Running
 
@@ -160,6 +172,11 @@ repo root with `backend` on `PYTHONPATH`:
 > A `.env` must exist at the **repo root** (a copy of `backend\.env`), or
 > ingestion falls back to built-in defaults and cannot connect. See
 > [Deployment Guide](DEPLOYMENT_GUIDE.md) §4.4.
+
+Each URL entry supports three fields: `url`, `depth` (link-hop limit), and
+`scope` (`domain` or `document`). Use `scope: document` for documentation
+portals (e.g. Fluid Topics) to prevent the crawler wandering into unrelated
+publications or search pages. See the [Admin Guide §3.2](../ADMIN_GUIDE.md#32-assigning-multiple-website-sources-urls) for details.
 
 ```powershell
 $env:PYTHONPATH = "backend"

@@ -7,6 +7,10 @@ Knowledge Hub backend. It is the canonical gate before promoting a build.
 
 - [x] Offline document and website ingestion with hierarchical semantic
       chunking via `scripts.ingest` (folders + URLs from `knowledge_sources.yaml`).
+- [x] Per-source crawler `scope` field (`domain` / `document`): `document` scope
+      restricts the BFS to the document family seeded from the start page,
+      blocking portal home, search, faceted-filter traps, and other publications.
+      Used for Fluid Topics-style documentation portals.
 - [x] Local embeddings (BGE-M3) and dual-store persistence (SQL Server + Qdrant).
 - [x] Hybrid retrieval (dense → BM25 → RRF → optional rerank), no per-user filter.
 - [x] Grounded local generation with citations and confidence, and the mandated
@@ -52,13 +56,13 @@ Knowledge Hub backend. It is the canonical gate before promoting a build.
 - [x] Stub-based load/concurrency tests (`pytest -m load`).
 - [x] Security tests under `tests/security/` — not weakened or skipped.
 
-### Verification Evidence Snapshot (2026-06-25)
+### Verification Evidence Snapshot (2026-06-27)
 
 - `ruff check backend`: **passed**.
-- `pytest backend/tests`: **144 passed**.
-- `pytest backend/tests -m "not performance and not load"`: **139 passed, 5 deselected**.
-- `pytest backend/tests -m e2e`: **5 passed, 139 deselected**.
-- `pytest backend/tests -m load`: **3 passed, 141 deselected**.
+- `pytest backend/tests`: **176 passed**.
+- `pytest backend/tests -m "not performance and not load"`: **171 passed, 5 deselected**.
+- `pytest backend/tests -m e2e`: **5 passed, 171 deselected**.
+- `pytest backend/tests -m load`: **3 passed, 173 deselected**.
 
 ## Pre-Deployment Verification
 
@@ -72,7 +76,7 @@ Run from `backend/`:
 
 Confirm external dependencies before serving traffic:
 
-- [ ] SQL Server reachable; schema migrated (Alembic `upgrade head`).
+- [ ] SQL Server reachable; `scripts/ensure_db.py` creates the database automatically (`deploy.ps1 -Mode Setup` runs this); schema migrated (Alembic `upgrade head`).
 - [ ] Qdrant reachable; collection present (`python -m scripts.init_qdrant`).
 - [ ] Ollama reachable with `qwen2.5` and `qwen2.5vl` pulled.
 - [ ] BGE-M3 model available in `embedding_cache_dir`.

@@ -36,6 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import yaml  # noqa: E402
+
 from app.config import Settings, get_settings  # noqa: E402
 from app.core.logger import configure_logging, get_logger  # noqa: E402
 from app.data.sql.connection import init_engine, session_scope  # noqa: E402
@@ -48,13 +49,20 @@ from app.jobs.crawl_jobs import run_crawl_for_source  # noqa: E402
 from app.repositories.audit_repository import AuditRepository  # noqa: E402
 from app.repositories.chunk_repository import ChunkRepository  # noqa: E402
 from app.repositories.document_repository import DocumentRepository  # noqa: E402
-from app.repositories.processing_job_repository import ProcessingJobRepository  # noqa: E402
+from app.repositories.processing_job_repository import (
+    ProcessingJobRepository,
+)  # noqa: E402
 from app.repositories.role_repository import RoleRepository  # noqa: E402
-from app.repositories.website_source_repository import WebsiteSourceRepository  # noqa: E402
+from app.repositories.website_source_repository import (
+    WebsiteSourceRepository,
+)  # noqa: E402
 from app.services.ingestion.chunking import SemanticChunker  # noqa: E402
 from app.services.ingestion.document_parser import ParserDispatcher  # noqa: E402
 from app.services.ingestion.file_monitor import SUPPORTED_EXTENSIONS  # noqa: E402
-from app.services.ingestion.ingestion_orchestrator import IngestionOrchestrator  # noqa: E402
+from app.services.ingestion.ingestion_orchestrator import (
+    IngestionOrchestrator,
+)  # noqa: E402
+from app.services.ingestion.source_cleanup import SourceCleanupService  # noqa: E402
 from app.services.security.audit_service import AuditService  # noqa: E402
 
 logger = get_logger(__name__)
@@ -75,10 +83,11 @@ class FolderConfig:
 
 @dataclass(frozen=True)
 class UrlConfig:
-    """A configured URL source and its crawl depth."""
+    """A configured URL source, its crawl depth, and its link scope."""
 
     url: str
     depth: int = 1
+    scope: str = "domain"
 
 
 @dataclass(frozen=True)
@@ -110,7 +119,9 @@ def _load_config(path: Path, settings: Settings) -> IngestConfig:
     if not isinstance(raw, dict):
         raise SystemExit("Config root must be a mapping.")
 
-    default_value = raw.get("default_classification") or settings.default_document_classification
+    default_value = (
+        raw.get("default_classification") or settings.default_document_classification
+    )
     try:
         default_classification = Classification(default_value)
     except ValueError as exc:
@@ -126,15 +137,25 @@ def _load_config(path: Path, settings: Settings) -> IngestConfig:
             try:
                 classification = Classification(override)
             except ValueError as exc:
-                raise SystemExit(f"Invalid folder classification: {override!r}") from exc
-        folders.append(FolderConfig(path=str(entry["path"]), classification=classification))
+                raise SystemExit(
+                    f"Invalid folder classification: {override!r}"
+                ) from exc
+        folders.append(
+            FolderConfig(path=str(entry["path"]), classification=classification)
+        )
 
     urls: list[UrlConfig] = []
     for entry in raw.get("urls") or []:
         if not isinstance(entry, dict) or not entry.get("url"):
             raise SystemExit(f"Each url entry needs a 'url': {entry!r}")
         depth = int(entry.get("depth") or 1)
-        urls.append(UrlConfig(url=str(entry["url"]), depth=depth))
+        scope = str(entry.get("scope") or "domain").lower()
+        if scope not in ("domain", "document"):
+            raise SystemExit(
+                f"Invalid url scope {scope!r} for {entry['url']!r}; "
+                "use 'domain' or 'document'."
+            )
+        urls.append(UrlConfig(url=str(entry["url"]), depth=depth, scope=scope))
 
     return IngestConfig(
         default_classification=default_classification,
@@ -243,7 +264,12 @@ def _ingest_folder(
                     counts.new += 1
                 else:
                     counts.replaced += 1
-                logger.info("ingest_file_planned", path=locator, outcome=outcome, dry_run=dry_run)
+                logger.info(
+                    "ingest_file_planned",
+                    path=locator,
+                    outcome=outcome,
+                    dry_run=dry_run,
+                )
         except Exception as exc:  # noqa: BLE001 - isolate per-file failures
             counts.failed += 1
             logger.warning("ingest_file_failed", path=locator, error=str(exc))
@@ -307,7 +333,13 @@ def _ingest_url(
     """Register a URL as a crawl source and run a crawl."""
     if dry_run:
         counts.urls += 1
-        logger.info("crawl_planned", url=url_cfg.url, depth=url_cfg.depth, dry_run=True)
+        logger.info(
+            "crawl_planned",
+            url=url_cfg.url,
+            depth=url_cfg.depth,
+            scope=url_cfg.scope,
+            dry_run=True,
+        )
         return
 
     with session_scope() as session:
@@ -318,6 +350,15 @@ def _ingest_url(
             source_id = source.id
         else:
             source_id = existing.id
+            # Reconcile a changed depth from the manifest into the stored source
+            # so editing knowledge_sources.yaml takes effect on re-runs.
+            if repo.update_allowed_depth(source_id, url_cfg.depth):
+                logger.info(
+                    "crawl_source_depth_updated",
+                    url=url_cfg.url,
+                    old_depth=existing.allowed_depth,
+                    new_depth=url_cfg.depth,
+                )
 
     assert vector_store is not None  # not dry_run implies resources are initialized
     run_crawl_for_source(
@@ -325,9 +366,51 @@ def _ingest_url(
         settings=settings,
         vector_store=vector_store,
         user_id=None,
+        scope=url_cfg.scope,
     )
     counts.urls += 1
     logger.info("crawl_done", url=url_cfg.url, source_id=source_id)
+
+
+def _prune_urls(
+    seen_base_urls: set[str],
+    *,
+    vector_store: VectorStore | None,
+    dry_run: bool,
+    counts: Counts,
+) -> None:
+    """Remove website sources (and their pages) no longer in the manifest.
+
+    Mirrors folder pruning for URL sources: a base URL removed from the manifest
+    has its website source record, crawled pages, chunks, and vectors hard-
+    deleted so SQL and Qdrant stay consistent and storage does not grow.
+    """
+    if dry_run:
+        with session_scope() as session:
+            repo = WebsiteSourceRepository(session)
+            for source in repo.list_all():
+                if source.base_url not in seen_base_urls:
+                    counts.pruned += 1
+                    logger.info("prune_url_planned", url=source.base_url, dry_run=True)
+        return
+
+    assert vector_store is not None  # not dry_run implies resources are initialized
+    with session_scope() as session:
+        repo = WebsiteSourceRepository(session)
+        stale = [s for s in repo.list_all() if s.base_url not in seen_base_urls]
+        if not stale:
+            return
+        cleanup = SourceCleanupService(
+            document_repository=DocumentRepository(session),
+            chunk_repository=ChunkRepository(session),
+            vector_store=vector_store,
+            website_source_repository=repo,
+            audit_service=AuditService(audit_repository=AuditRepository(session)),
+        )
+        for source in stale:
+            cleanup.purge_website_source(source.id, user_id=None)
+            counts.pruned += 1
+            logger.info("prune_url_done", url=source.base_url)
 
 
 # --------------------------------------------------------------------------- #
@@ -369,8 +452,27 @@ def run(argv: list[str] | None = None) -> Counts:
         vector_store = VectorStore(get_qdrant(), settings)
         vector_store.ensure_collection()
         embedder = get_embedding_service()
+        # Warm up the embedding model up front so the first-run BGE-M3 download
+        # (~2 GB) happens with clear, timestamped logging before any per-file
+        # work begins. Without this the first document appears to "hang" while
+        # the model loads. Failure here is fatal and surfaces immediately.
+        print(
+            "[embed] Loading BGE-M3 embedding model (first run ~2 GB download)...",
+            flush=True,
+        )
+        logger.info("embedding_warmup_start")
+        embedder.embed_one("warmup")  # type: ignore[attr-defined]
+        logger.info("embedding_warmup_complete")
+        print("[embed] Model ready.", flush=True)
 
     counts = Counts()
+    total_folders = len(config.folders)
+    total_urls = len(config.urls)
+    print(
+        f"\n[ingest] Starting: {total_folders} folder(s), {total_urls} URL(s)  "
+        f"({'dry-run' if args.dry_run else 'LIVE'})",
+        flush=True,
+    )
     for folder in config.folders:
         seen = _ingest_folder(
             folder,
@@ -392,10 +494,23 @@ def run(argv: list[str] | None = None) -> Counts:
                 counts=counts,
             )
 
-    for url_cfg in config.urls:
+    for url_idx, url_cfg in enumerate(config.urls, 1):
+        print(
+            f"\n[crawl] {url_idx}/{total_urls}  {url_cfg.url}  (depth={url_cfg.depth})",
+            flush=True,
+        )
         _ingest_url(
             url_cfg,
             settings=settings,
+            vector_store=vector_store,
+            dry_run=args.dry_run,
+            counts=counts,
+        )
+
+    if not args.no_prune:
+        seen_base_urls = {url_cfg.url for url_cfg in config.urls}
+        _prune_urls(
+            seen_base_urls,
             vector_store=vector_store,
             dry_run=args.dry_run,
             counts=counts,

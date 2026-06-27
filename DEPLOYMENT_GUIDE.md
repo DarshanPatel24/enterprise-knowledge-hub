@@ -71,31 +71,39 @@ You will install the supporting services first (SQL Server, Qdrant, Ollama), the
 From the repo root, in a PowerShell window:
 
 ```powershell
-# Interactive menu (Setup / Start / Stop / Ingest / Doctor / Status)
+# Full first-time (and re-runnable) guided setup — walks Steps 2-11 in order.
 .\deploy.ps1
 
 # Or run a specific phase directly:
-.\deploy.ps1 -Mode Doctor   # check prerequisites + stack health (read-only)
-.\deploy.ps1 -Mode Setup    # full first-time (and re-runnable) guided setup
-.\deploy.ps1 -Mode Start    # start the 5 services for daily use
-.\deploy.ps1 -Mode Stop     # stop the services this tool started
-.\deploy.ps1 -Mode Ingest   # refresh the knowledge base (dry-run, confirm, ingest)
-.\deploy.ps1 -Mode Status   # what has been done / which services are running
+.\deploy.ps1 -Start     # start the 5 services for daily use (Step 10)
+.\deploy.ps1 -Stop      # stop the services this tool started
+.\deploy.ps1 -Ingest    # refresh the knowledge base (dry-run -> confirm -> ingest) (Step 9)
+.\deploy.ps1 -Verify    # smoke test + backend health check (Step 11)
 ```
+
+For everyday operations there are also four thin wrapper scripts at the repo root (each just calls `deploy.ps1`, so there is one source of truth):
+
+| Wrapper | What it does |
+|---------|--------------|
+| `.\start-stack.ps1` (add `-Stop` to stop) | Start (or stop) all five services. |
+| `.\run-ingestion.ps1` | Run ingestion now, unattended and logged. `-Test` = dry-run only; `-Register [-At 02:00]` = create a daily Windows Task Scheduler job; `-Unregister` removes it. |
+| `.\health-check.ps1` | Stack smoke test + backend health check. |
+| `.\serve-webui.ps1` (add `-Stop` to stop) | Start the stack and print the shareable `http://<HOSTNAME>:8501` URL for colleagues (see §14). |
 
 What the script handles for you:
 
 | Manual step below | Automated by |
 |-------------------|--------------|
-| 4. Backend (venv, dependencies, `.env`, data folders) | `-Mode Setup` (with guided `.env` editing + SQL validation) |
-| 5. Migrations | `-Mode Setup` |
-| 6. Initialize Qdrant collection | `-Mode Setup` (offers to start Qdrant if it is not running) |
-| 7. Download AI models | `-Mode Setup` (confirms before the multi-GB downloads) |
-| 8–9. Knowledge sources + ingestion | `-Mode Setup` / `-Mode Ingest` (dry-run validation first) |
-| 10. Start the services | `-Mode Start` (each in its own window) |
-| 11. Verify / health | `-Mode Doctor` (smoke test + health endpoint) |
+| 3. Create the database | `deploy.ps1` (via `scripts/ensure_db.py` — idempotent; safe if the DB already exists) |
+| 4. Backend (venv, dependencies, `.env`, data folders) | `deploy.ps1` (with guided `.env` editing + SQL validation) |
+| 5. Migrations | `deploy.ps1` |
+| 6. Initialize Qdrant collection | `deploy.ps1` (offers to start Qdrant if it is not running) |
+| 7. Download AI models | `deploy.ps1` (confirms before the multi-GB downloads) |
+| 8–9. Knowledge sources + ingestion | `deploy.ps1` / `deploy.ps1 -Ingest` (dry-run validation first) |
+| 10. Start the services | `deploy.ps1 -Start` (each in its own window) |
+| 11. Verify / health | `deploy.ps1 -Verify` (smoke test + health endpoint) |
 
-The script is **idempotent**: re-running `-Mode Setup` skips work that is already done (existing venv, applied migrations, existing collection, pulled models). It keeps the two `.env` copies (`backend\.env` and the repo-root `.env`) in sync automatically.
+Unlike a typical installer, the script does **not** skip steps it thinks are already done — it walks **every** step on each run (the underlying operations are safe to re-run: an existing venv is reused, and migrations, the Qdrant collection, and model pulls are all idempotent). It echoes each command before running it and streams the real output, so what you see matches doing the guide by hand. It keeps the two `.env` copies (`backend\.env` and the repo-root `.env`) in sync automatically.
 
 > **Tips.**
 > - If your Qdrant executable is not at `C:\qdrant\qdrant.exe`, set `$env:EKH_QDRANT_EXE` to its full path before running.
@@ -110,7 +118,7 @@ You only do this section **once** per machine. If something is already installed
 
 ### 1.1 Python 3.11 or newer
 
-1. Go to the official Python downloads page (python.org) and download **Python 3.11** (or newer) for Windows.
+1. Go to the official Python downloads page — **https://www.python.org/downloads/** — and download **Python 3.11** (or newer) for Windows.
 2. Run the installer.
 3. **VERY IMPORTANT:** on the first screen, tick the checkbox **"Add python.exe to PATH"** before clicking Install. If you forget this, later commands will not find Python.
 4. Verify: open **PowerShell** (press the Windows key, type `PowerShell`, press Enter) and run:
@@ -123,7 +131,7 @@ You only do this section **once** per machine. If something is already installed
 
 ### 1.2 Git (to download the code)
 
-1. Download **Git for Windows** (git-scm.com) and install it with the default options.
+1. Download **Git for Windows** from **https://git-scm.com/download/win** and install it with the default options.
 2. Verify:
 
    ```powershell
@@ -136,7 +144,7 @@ You only do this section **once** per machine. If something is already installed
 
 This is the piece that lets Python talk to SQL Server.
 
-1. Search the web for **"ODBC Driver 18 for SQL Server download"** and download it from Microsoft's official site.
+1. Download **ODBC Driver 18 for SQL Server** from Microsoft's official page: **https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server**.
 2. Run the installer and accept the defaults.
 3. This driver name must match exactly what the app expects: `ODBC Driver 18 for SQL Server`. (It already matches the default configuration — you do not need to change anything.)
 
@@ -144,10 +152,10 @@ This is the piece that lets Python talk to SQL Server.
 
 You need a running SQL Server instance. The easiest free option is **SQL Server Express** or **SQL Server Developer Edition**.
 
-1. Download **SQL Server Developer** or **Express** edition from Microsoft.
+1. Download **SQL Server Developer** or **Express** edition from Microsoft: **https://www.microsoft.com/en-us/sql-server/sql-server-downloads**.
 2. Run the installer and choose the **Basic** installation type.
 3. When it finishes, note the **server name** it gives you. For a default local install this is usually `localhost` (sometimes `localhost\SQLEXPRESS` for Express edition).
-4. (Recommended) Also install **SQL Server Management Studio (SSMS)** — a free graphical tool to run SQL commands. We will use it to create the database in step 3.
+4. (Recommended) Also install **SQL Server Management Studio (SSMS)** — a free graphical tool to run SQL commands — from **https://learn.microsoft.com/sql/ssms/download-sql-server-management-studio-ssms**. We will use it to create the database in step 3.
 5. This guide uses **Windows authentication** (also called "trusted connection"), which means SQL Server trusts the Windows account you are logged in with. No SQL password is needed. This is already the default in the app configuration.
 
    > If your server name is **not** `localhost` (for example `localhost\SQLEXPRESS`), write it down — you will put it into the configuration file in step 4.4.
@@ -166,7 +174,7 @@ Qdrant stores the mathematical "fingerprints" of your documents so the app can f
 
 ### 1.6 Ollama (local AI model runtime)
 
-1. Go to ollama.com and download **Ollama for Windows**.
+1. Go to **https://ollama.com/download** and download **Ollama for Windows**.
 2. Run the installer (defaults are fine).
 3. Verify:
 
@@ -180,15 +188,17 @@ We download the actual AI models later in step 7 (they are large files, so we do
 
 ## 2. Get the source code
 
-Pick a folder where you want the project to live, for example `D:\Octave\AI training`.
+Pick a folder where you want the project to live, for example `C:\Apps`.
 
 ```powershell
-cd "D:\Octave\AI training"
+cd "C:\Apps"
 git clone <REPOSITORY_URL> enterprise-knowledge-hub
 cd enterprise-knowledge-hub
 ```
 
 > Replace `<REPOSITORY_URL>` with the actual repository address. If you already have the `enterprise-knowledge-hub` folder, just `cd` into it and skip the clone.
+
+> **Path placeholder — read this once.** From here on, this guide writes the repo root as `C:\path\to\enterprise-knowledge-hub`. That is a **placeholder you must replace** with the real folder where you cloned the project (for example `C:\Apps\enterprise-knowledge-hub`). Whenever you see `C:\path\to\enterprise-knowledge-hub` in a command, substitute your own path. If you use the guided `deploy.ps1` (§0.1) you never type these paths at all — it detects them automatically.
 
 From now on, **"the repo root"** means this `enterprise-knowledge-hub` folder. Many commands below depend on which folder you are in, so pay attention to the `cd` lines.
 
@@ -208,6 +218,8 @@ enterprise-knowledge-hub/
 ---
 
 ## 3. Create the database
+
+> **Using `deploy.ps1`? This step is automatic.** `deploy.ps1` runs `scripts/ensure_db.py` which creates the `EnterpriseKnowledgeHub` database automatically (idempotent — re-running it when the database already exists is safe). If you are following the guided script, skip the SSMS steps below and continue from step 4. Only follow the manual steps here if you are **not** using `deploy.ps1` or need to create the database with a different tool.
 
 1. Open **SQL Server Management Studio (SSMS)** and connect to your server (server name from step 1.4, authentication = **Windows Authentication**).
 2. Click **New Query** and run:
@@ -405,7 +417,7 @@ The chatbot stores the mathematical "fingerprints" of your documents in a Qdrant
 1. With Qdrant running (above), open a **new** PowerShell window at the **repo root** and point Python at the backend code:
 
    ```powershell
-   cd "D:\Octave\AI training\enterprise-knowledge-hub"
+   cd "C:\path\to\enterprise-knowledge-hub"
    $env:PYTHONPATH = "backend"
    ```
 
@@ -452,19 +464,19 @@ In YAML, backslashes (`\`) inside double quotes are **escape characters**. If yo
 **Option 1 — Forward slashes (recommended, works on Windows):**
 ```yaml
 folders:
-  - path: "D:/Octave/AI training/test"
+  - path: "C:/path/to/your/documents"
 ```
 
 **Option 2 — Single quotes (preserves backslashes literally):**
 ```yaml
 folders:
-  - path: 'D:\Octave\AI training\test'
+  - path: 'C:\path\to\your\documents'
 ```
 
 **Option 3 — Double backslashes (escape each backslash):**
 ```yaml
 folders:
-  - path: "D:\\Octave\\AI training\\test"
+  - path: "C:\\path\\to\\your\\documents"
 ```
 
 All three are valid. For consistency with the examples below, we use **forward slashes**, but pick whichever you find clearest.
@@ -590,7 +602,7 @@ Leave this window open. (On some Windows installs Ollama already runs in the bac
 ### 10.4 Start the backend (FastAPI) — *Window 3*
 
 ```powershell
-cd "D:\Octave\AI training\enterprise-knowledge-hub\backend"
+cd "C:\path\to\enterprise-knowledge-hub\backend"
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
@@ -601,7 +613,7 @@ Leave this window open. When you see a line like `Uvicorn running on http://0.0.
 The frontend has its **own** small set of dependencies. The first time only, install them:
 
 ```powershell
-cd "D:\Octave\AI training\enterprise-knowledge-hub\frontend"
+cd "C:\path\to\enterprise-knowledge-hub\frontend"
 python -m pip install -r requirements.txt
 ```
 
@@ -663,7 +675,7 @@ If all four checks pass, your deployment is complete.
 | Chat always returns the "could not find" message | Models not pulled, or nothing ingested yet | Run `ollama pull qwen2.5` and `ollama pull qwen2.5vl`; add a source to `knowledge_sources.yaml` and run `scripts.ingest`. |
 | Ingestion `failed` count > 0 | Unsupported/corrupt file, or a URL that would not load | Check the log lines for the file/URL; confirm the extension is supported; lower URL `depth`. |
 | First ingest or first question hangs ~1 minute | BGE-M3 embeddings model downloading | This is normal on first use; it caches into `models/`. |
-| `yaml.scanner.ScannerError: found unknown escape character` | Windows path with backslashes in `knowledge_sources.yaml` | Use forward slashes (`D:/Octave/...`), single quotes (`'D:\Octave\...'`), or double backslashes (`"D:\\Octave\\..."`) in your folder paths (step 8). |
+| `yaml.scanner.ScannerError: found unknown escape character` | Windows path with backslashes in `knowledge_sources.yaml` | Use forward slashes (`C:/path/to/...`), single quotes (`'C:\path\to\...'`), or double backslashes (`"C:\\path\\to\\..."`) in your folder paths (step 8). |
 | Attaching a screenshot does nothing useful | Vision model missing | Run `ollama pull qwen2.5vl`; confirm `OLLAMA_VISION_MODEL=qwen2.5vl` in `.env`. |
 | First question after startup/idle is slow | Ollama is loading the model into memory (one-off cost) | Normal on the first call. Keep models resident with `OLLAMA_KEEP_ALIVE` (default `30m`, `-1` = always) and send a warm-up question after startup; see [Admin Guide](ADMIN_GUIDE.md) §8.5. |
 | Chat shows "Ollama rejected the request…" after attaching an image | The image is corrupt, empty, or an unsupported format | Re-capture as a standard PNG/JPG and resend; the error is surfaced immediately (no retries). |
@@ -679,15 +691,24 @@ If all four checks pass, your deployment is complete.
 
 ---
 
-## 14. Central-server deployment (let colleagues reach it on the domain)
+## 14. Let colleagues reach it on your network
 
-The steps above run the app for a single machine. To host it on one central
-computer so colleagues on the same domain can open `http://<HOSTNAME>:8501` from
-their own laptops — with seamless Windows single-sign-on and automatic restart
-after a reboot — follow the [Central-Server Deployment Runbook](deploy/SERVER_DEPLOYMENT.md).
+The steps above run the app for a single machine. To let colleagues on the same
+network open the chat website from their own laptops, run the stack on one host
+and share its address with `serve-webui.ps1` (at the repo root):
 
-It puts an IIS reverse proxy (Windows Authentication) in front of Streamlit,
-keeps the backend, Qdrant, and Ollama loopback-only, and registers an at-startup
-Scheduled Task. The supporting files are `deploy/setup-server.ps1`,
-`deploy/start-server.ps1`, `deploy/iis/web.config`, and
-`frontend/.streamlit/config.toml`.
+```powershell
+.\serve-webui.ps1
+```
+
+This starts all five services and prints the shareable URL — `http://<HOSTNAME>:8501`
+(plus the host's IP addresses). Only the Streamlit web UI is exposed to the
+network; the backend, Qdrant, and Ollama stay on `localhost`. The chatbot is
+**anonymous** (no login), so anyone who can reach that URL can ask questions.
+
+> **Firewall (security).** `serve-webui.ps1` never changes your firewall. It only
+> **checks** whether inbound TCP `8501` is already allowed and, if it is not,
+> prints the exact steps for you or your administrator to add the rule manually
+> (an elevated one-line `New-NetFirewallRule`, or the `wf.msc` GUI — Domain and
+> Private profiles only). Re-run the script after the rule is added to confirm
+> the port is open. Stop sharing at any time with `.\serve-webui.ps1 -Stop`.

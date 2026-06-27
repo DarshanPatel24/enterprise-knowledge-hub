@@ -37,6 +37,7 @@ from app.services.ingestion.chunking import SemanticChunker
 from app.services.ingestion.document_parser import ParserDispatcher
 from app.services.ingestion.embedding import EmbeddingService
 from app.services.ingestion.ingestion_orchestrator import IngestionOrchestrator
+from app.services.ingestion.source_cleanup import SourceCleanupService
 from app.services.retrieval.context_builder import ContextBuilder
 from app.services.retrieval.hybrid_search import HybridSearchService
 from app.services.retrieval.reranker import Reranker
@@ -193,6 +194,25 @@ def get_folder_source_repository(
 ) -> FolderSourceRepository:
     """Provide the folder source repository."""
     return FolderSourceRepository(session)
+
+
+def get_source_cleanup_service(
+    document_repo: DocumentRepository = Depends(get_document_repository),
+    chunk_repo: ChunkRepository = Depends(get_chunk_repository),
+    vector_store: VectorStore = Depends(get_vector_store),
+    website_source_repo: WebsiteSourceRepository = Depends(
+        get_website_source_repository
+    ),
+    audit_service: AuditService = Depends(get_audit_service),
+) -> SourceCleanupService:
+    """Provide the source cleanup service (hard-delete cascade)."""
+    return SourceCleanupService(
+        document_repository=document_repo,
+        chunk_repository=chunk_repo,
+        vector_store=vector_store,
+        website_source_repository=website_source_repo,
+        audit_service=audit_service,
+    )
 
 
 def get_hybrid_search_service(
