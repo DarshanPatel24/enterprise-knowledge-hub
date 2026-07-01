@@ -61,6 +61,12 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         init_qdrant(settings)
     except Exception as exc:  # noqa: BLE001 - non-fatal at startup
         logger.warning("qdrant_init_deferred", error=str(exc))
+    try:
+        from app.dependencies import get_embedding_service
+        embedder = get_embedding_service()
+        embedder.preload()
+    except Exception as exc:  # noqa: BLE001 - non-fatal at startup
+        logger.warning("embedding_preload_deferred", error=str(exc))
     scheduler = None
     if settings.scheduler_enabled:
         try:

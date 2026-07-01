@@ -46,11 +46,21 @@ class EmbeddingService:
         """Dimension of produced vectors."""
         return self._embedding_dim
 
+    def preload(self) -> None:
+        """Eagerly load the model into memory.
+
+        Call this during application startup to prevent the first request from
+        blocking while the model loads.
+        """
+        self._ensure_model()
+
     def _ensure_model(self) -> object:
         if self._model is not None:
             return self._model
         try:
             from FlagEmbedding import BGEM3FlagModel  # type: ignore[import-untyped]
+            import transformers  # type: ignore[import-untyped]
+            transformers.logging.set_verbosity_error()
         except ImportError as exc:  # pragma: no cover - environment dependent
             raise InfrastructureError(
                 "FlagEmbedding is not installed", details=str(exc)

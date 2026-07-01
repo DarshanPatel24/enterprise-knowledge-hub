@@ -81,19 +81,20 @@ function Get-EkhPaths {
     }
 
     [pscustomobject]@{
-        RepoRoot      = $repoRoot
-        BackendDir    = $backend
-        FrontendDir   = $frontend
-        VenvDir       = Join-Path $backend '.venv'
-        VenvPython    = Join-Path $backend '.venv\Scripts\python.exe'
-        EnvExample    = Join-Path $backend '.env.example'
-        EnvBackend    = Join-Path $backend '.env'
-        EnvRoot       = Join-Path $repoRoot '.env'
-        KnowledgeYaml = Join-Path $repoRoot 'knowledge_sources.yaml'
-        QdrantExe     = $qdrantExe
-        UploadsDir    = Join-Path $repoRoot 'data\uploads'
-        ModelsDir     = Join-Path $repoRoot 'models'
-        ScriptsDir    = Join-Path $repoRoot 'scripts'
+        RepoRoot           = $repoRoot
+        BackendDir         = $backend
+        FrontendDir        = $frontend
+        VenvDir            = Join-Path $backend '.venv'
+        VenvPython         = Join-Path $backend '.venv\Scripts\python.exe'
+        FrontendVenvPython = Join-Path $frontend '.venv\Scripts\python.exe'
+        EnvExample         = Join-Path $backend '.env.example'
+        EnvBackend         = Join-Path $backend '.env'
+        EnvRoot            = Join-Path $repoRoot '.env'
+        KnowledgeYaml      = Join-Path $repoRoot 'knowledge_sources.yaml'
+        QdrantExe          = $qdrantExe
+        UploadsDir         = Join-Path $repoRoot 'data\uploads'
+        ModelsDir          = Join-Path $repoRoot 'models'
+        ScriptsDir         = Join-Path $repoRoot 'scripts'
     }
 }
 
@@ -305,27 +306,47 @@ function Invoke-VenvPython {
     $prevPythonPath = $env:PYTHONPATH
     $prevUnbuffered = $env:PYTHONUNBUFFERED
     $prevLocation = Get-Location
+    $hasNativePref = [bool](Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue)
+    $prevNativePref = $null
+    if ($hasNativePref) {
+        $prevNativePref = $PSNativeCommandUseErrorActionPreference
+        $PSNativeCommandUseErrorActionPreference = $false
+    }
     $env:PYTHONPATH = $script:Paths.BackendDir
     $env:PYTHONUNBUFFERED = '1'
+    # Temporarily lower ErrorActionPreference so that stderr output from
+    # Python/Alembic (INFO logs written to stderr) is NOT converted into
+    # terminating ErrorRecord objects by the 2>&1 merge. $LASTEXITCODE still
+    # accurately reflects the native process exit code.
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     try {
         Set-Location $WorkingDirectory
+        Write-Info ("Invoke-VenvPython CWD: " + (Get-Location).Path)
         if ($Capture) {
             # Stream live to the host AND capture the text, so steps that must
             # inspect output (SQL_OK / DATABASE_CREATED / smoke results) still
             # print line-by-line in real time instead of appearing only at the end.
+            # ForEach-Object converts ErrorRecord objects (Python stderr lines
+            # promoted by 2>&1) back to plain strings, suppressing the noisy
+            # NativeCommandError / RemoteException display blocks while keeping
+            # all output visible and $LASTEXITCODE unaffected.
             $streamed = @()
-            & $script:Paths.VenvPython @Arguments 2>&1 | Tee-Object -Variable streamed | Out-Host
+            & $script:Paths.VenvPython @Arguments 2>&1 | ForEach-Object {
+                $line = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ }
+                Write-Host $line
+                $streamed += $line
+            }
             $code = $LASTEXITCODE
             $output = ($streamed | Out-String)
             return [pscustomobject]@{ ExitCode = $code; Output = $output }
         }
         else {
             # Stream straight to the host so progress prints LINE-BY-LINE in real
-            # time (exactly like running the python command manually). Piping to
-            # Out-Host keeps these lines OUT of the pipeline, so the caller's
-            # `$x = Invoke-VenvPython ...` receives only the result object below
-            # and never silently captures (and hides) the live output.
-            & $script:Paths.VenvPython @Arguments 2>&1 | Out-Host
+            # time (exactly like running the python command manually).
+            & $script:Paths.VenvPython @Arguments 2>&1 | ForEach-Object {
+                if ($_ -is [System.Management.Automation.ErrorRecord]) { Write-Host $_.ToString() } else { Write-Host $_ }
+            }
             $code = $LASTEXITCODE
             return [pscustomobject]@{ ExitCode = $code; Output = '' }
         }
@@ -334,6 +355,10 @@ function Invoke-VenvPython {
         Set-Location $prevLocation
         $env:PYTHONPATH = $prevPythonPath
         $env:PYTHONUNBUFFERED = $prevUnbuffered
+        $ErrorActionPreference = $prevEAP
+        if ($hasNativePref) {
+            $PSNativeCommandUseErrorActionPreference = $prevNativePref
+        }
     }
 }
 
@@ -853,16 +878,31 @@ function Invoke-StepStartServices {
         -Command ("& '{0}' -m uvicorn app.main:app --host 0.0.0.0 --port 8000" -f $script:Paths.VenvPython) `
         -HealthUrl 'http://localhost:8000/health'
 
-    Write-Step 'Install frontend dependencies (streamlit, httpx)'
-    Write-Command 'python -m pip install -r requirements.txt   (from frontend\)'
-    $res = Invoke-VenvPython -Arguments @('-m', 'pip', 'install', '-r', (Join-Path $script:Paths.FrontendDir 'requirements.txt')) -WorkingDirectory $script:Paths.FrontendDir
-    if ($res.ExitCode -ne 0) { Write-WarnLine 'Frontend dependency install reported an error (check above).' }
-    else { Write-Ok 'Frontend dependencies installed.' }
+    Write-Step 'Ensure frontend venv exists and install frontend dependencies (streamlit, httpx)'
+    Write-Command 'python -m venv .venv   (from frontend\)'
+    Push-Location $script:Paths.FrontendDir
+    try {
+        & python -m venv .venv
+    } finally {
+        Pop-Location
+    }
+    Write-Command 'frontend\.venv\Scripts\python.exe -m pip install -r requirements.txt   (from frontend\)'
+    # Temporarily lower ErrorActionPreference so pip's stderr progress lines do not
+    # get promoted to terminating ErrorRecord objects (same pattern as Invoke-VenvPython).
+    $prevEAP2 = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $script:Paths.FrontendVenvPython -m pip install -r (Join-Path $script:Paths.FrontendDir 'requirements.txt') 2>&1 | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) { Write-Host $_.ToString() } else { Write-Host $_ }
+    }
+    $frontendPipExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEAP2
+    if ($frontendPipExit -ne 0) { Write-WarnLine 'Frontend dependency install reported an error (check above).' }
+    else { Write-Ok 'Frontend dependencies installed into frontend\.venv.' }
 
     Start-OneService -Name 'Frontend (Streamlit)' -Title 'EKH: Frontend' -Port 8501 `
         -WorkingDirectory $script:Paths.FrontendDir `
-        -DisplayCommand 'python -m streamlit run streamlit_app.py   (from frontend\)' `
-        -Command ("& '{0}' -m streamlit run streamlit_app.py" -f $script:Paths.VenvPython) `
+        -DisplayCommand 'frontend\.venv\Scripts\python.exe -m streamlit run streamlit_app.py   (from frontend\)' `
+        -Command ("& '{0}' -m streamlit run streamlit_app.py" -f $script:Paths.FrontendVenvPython) `
         -HealthUrl 'http://localhost:8501/'
 }
 

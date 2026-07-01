@@ -7,10 +7,23 @@ handled downstream by the crawl orchestrator.
 
 Page fetching is abstracted behind a callable so the BFS logic can be unit
 tested without launching a real browser.
+
+``scope`` values
+----------------
+domain (default)
+    Follow any same-domain link.  Good for general sites.
+document
+    Restrict to the content subtree rooted at the start URL.  At depth-0 the
+    crawler scans the start page for links that are *deeper* in the URL path
+    hierarchy; those deeper paths define the allowed prefix set.  This keeps a
+    portal/TOC page from spilling into unrelated sections while still crawling
+    all topics within a document family — and it works for *any* site layout,
+    not just Fluid Topics.
 """
 
 from __future__ import annotations
 
+import re
 import time
 from collections import deque
 from collections.abc import Callable
@@ -20,6 +33,32 @@ from urllib.parse import ParseResult, urljoin, urlparse, urlunparse
 from app.core.logger import get_logger
 
 logger = get_logger(__name__)
+
+# Regex identifying auto-generated leaf identifiers in URL path segments.
+# Stripped when deriving a scope prefix so the prefix covers a document
+# *family* rather than a single topic page.
+#   - purely numeric  (Fluid Topics topic IDs: 1406726)
+#   - standard UUID   (550e8400-e29b-41d4-a716-446655440000)
+#   - long hex hash, 32+ chars (content-addressable slugs)
+_LEAF_ID_RE = re.compile(
+    r'^\d+$'
+    r'|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    r'|^[0-9a-fA-F]{32,}$'
+)
+
+# Path prefixes that reliably indicate non-content utility pages. Used by
+# _is_trap() in 'document' scope to prevent following auth/search/nav pages.
+_NON_CONTENT_PREFIXES: tuple[str, ...] = (
+    "/search",
+    "/login", "/logout",
+    "/signin", "/signout", "/signup",
+    "/register", "/registration",
+    "/cart", "/checkout",
+    "/account", "/profile",
+    "/auth",
+    "/tag", "/tags",
+    "/category", "/categories",
+)
 
 
 @dataclass(frozen=True)
@@ -68,9 +107,12 @@ class WebCrawler:
         self._render_wait_ms = render_wait_ms
         self._scope = scope
         self._page_fetcher = page_fetcher
-        # Per-crawl state (reset on each crawl); used only by 'document' scope.
+        # Per-crawl state (reset on each crawl(); used only in 'document' scope).
+        # _allowed_scope_prefixes holds path prefixes (each ending with '/') that
+        # are considered in-scope.  Initialised from the start URL's own subtree
+        # and extended at depth-0 with deeper links discovered on the start page.
         self._start_path = ""
-        self._allowed_doc_slugs: set[str] = set()
+        self._allowed_scope_prefixes: set[str] = set()
 
     def crawl(self, start_url: str) -> list[CrawlResult]:
         """Crawl from ``start_url`` and return all discovered pages."""
@@ -85,14 +127,13 @@ class WebCrawler:
         if start is None:
             return []
 
-        # Reset per-crawl 'document' scope state. When the start URL is itself a
-        # reader page, seed its own document slug so its TOC topics are in scope.
+        # Reset per-crawl 'document' scope state.  Always seed the start URL's
+        # own path prefix so that a content page used directly as the start URL
+        # (rather than a portal/TOC page) immediately has a valid scope.
         self._start_path = urlparse(start).path
-        self._allowed_doc_slugs = set()
+        self._allowed_scope_prefixes = set()
         if self._scope == "document":
-            start_slug = self._doc_slug(self._start_path)
-            if start_slug is not None:
-                self._allowed_doc_slugs.add(start_slug)
+            self._allowed_scope_prefixes.add(self._path_prefix(self._start_path))
 
         queue: deque[tuple[str, str | None, int]] = deque([(start, None, 0)])
         visited: set[str] = set()
@@ -138,11 +179,15 @@ class WebCrawler:
             if depth >= self._max_depth:
                 continue
 
-            # In 'document' scope, the start page (a publication) defines which
-            # document families are in scope: record the slug of every reader it
-            # links to before deciding which children to follow.
+            # In 'document' scope, scan the start page at depth-0 to discover
+            # which deeper content trees should be in scope.  Links that are
+            # deeper in the URL hierarchy than the start URL are treated as
+            # content entries and their path prefixes are added to the allowlist.
+            # This works for any site structure (not just Fluid Topics) because
+            # content links from a portal/TOC page are almost always deeper than
+            # the portal page itself.
             if self._scope == "document" and depth == 0:
-                self._seed_document_slugs(url, page.links, allowed_domain)
+                self._seed_scope_prefixes(url, page.links, allowed_domain)
 
             for href in page.links:
                 child = self._normalize_url(url, href)
@@ -164,40 +209,57 @@ class WebCrawler:
     def _link_allowed(self, url: str, allowed_domain: str) -> bool:
         """Decide whether a discovered link is in scope for this crawl.
 
-        ``domain`` scope (default) follows any same-domain link. ``document``
-        scope keeps the crawl inside the document(s) the start page points at:
-        it follows only reader/content pages whose document slug was seeded from
-        the start page (or the start reader itself) and the start publication
-        page, while rejecting the portal home, search, faceted-filter traps,
-        and links to other publications.
+        ``domain`` scope (default) follows any same-domain link.
+
+        ``document`` scope restricts the crawl to the content subtree built from
+        two sources:
+
+        1. The start URL's own path prefix (via :meth:`_path_prefix`), so a
+           content page used directly as a start URL stays within its document
+           family.
+        2. Deeper-path prefixes seeded from the start page at depth-0 via
+           :meth:`_seed_scope_prefixes`.  This handles portal/TOC pages (like
+           Fluid Topics ``/p/...``) that link to a different URL tree for their
+           actual content.
+
+        Common utility pages (home, search, login, faceted filters, etc.) are
+        always rejected via :meth:`_is_trap` regardless of path prefix.
         """
         parsed = urlparse(url)
         if parsed.netloc != allowed_domain:
             return False
         if self._scope == "domain":
             return True
-        # 'document' scope below.
+        # 'document' scope: reject traps first, then check prefix allowlist.
         if self._is_trap(parsed):
             return False
-        slug = self._doc_slug(parsed.path)
-        if slug is not None:
-            return slug in self._allowed_doc_slugs
-        # A publication page is only in scope if it is the start page itself;
-        # links to other publications are rejected so the crawl cannot wander.
-        if parsed.path.startswith("/p/"):
-            return parsed.path == self._start_path
-        # Everything else (home, search, account, other sections) is out of scope.
-        return False
+        path = parsed.path
+        return any(
+            path == prefix.rstrip("/") or path.startswith(prefix)
+            for prefix in self._allowed_scope_prefixes
+        )
 
-    def _seed_document_slugs(
+    def _seed_scope_prefixes(
         self, base: str, links: tuple[str, ...], allowed_domain: str
     ) -> None:
-        """Record the document slugs of every reader link on the start page.
+        """Extend the scope allowlist with content subtrees found on the start page.
 
-        Logs a warning if none are found, which usually means the publication
-        page exposes its documents only via JavaScript (no ``<a href>``), so
-        ``document`` scope would crawl just the start page.
+        For each same-domain link on the start page that is *deeper* in the URL
+        hierarchy than the start URL itself, the link's path prefix (see
+        :meth:`_path_prefix`) is added to ``_allowed_scope_prefixes``.  This
+        lets a portal or TOC page define its own content tree without any
+        site-specific configuration: deeper links are content, same-depth or
+        shallower links are navigation.
+
+        Logs a warning (event ``crawl_document_scope_no_slugs``) when no deeper
+        content links are found — usually because the page renders its document
+        list via JavaScript with no ``<a href>`` elements, or the start URL is
+        already a leaf page.  In that case only pages within the start URL's
+        own path prefix are crawled.
         """
+        start_depth = len([s for s in self._start_path.split("/") if s])
+        prefixes_before = len(self._allowed_scope_prefixes)
+
         for href in links:
             child = self._normalize_url(base, href)
             if child is None:
@@ -205,45 +267,78 @@ class WebCrawler:
             parsed = urlparse(child)
             if parsed.netloc != allowed_domain:
                 continue
-            slug = self._doc_slug(parsed.path)
-            if slug is not None:
-                self._allowed_doc_slugs.add(slug)
-        if not self._allowed_doc_slugs:
+            if self._is_trap(parsed):
+                continue
+            child_depth = len([s for s in parsed.path.split("/") if s])
+            if child_depth <= start_depth:
+                # Same depth or shallower → navigation/sibling, not content.
+                continue
+            prefix = self._path_prefix(parsed.path)
+            # Only add prefixes with at least two meaningful path segments to
+            # avoid accidentally allowing the entire site via a root-level prefix.
+            if len([s for s in prefix.split("/") if s]) >= 2:
+                self._allowed_scope_prefixes.add(prefix)
+
+        if len(self._allowed_scope_prefixes) == prefixes_before:
             logger.warning(
                 "crawl_document_scope_no_slugs",
                 start_url=base,
                 note=(
-                    "no reader (/r/) links found on the start page; document "
-                    "scope will crawl only the start page"
+                    "no deeper content links found on the start page; document "
+                    "scope will crawl only pages within the start URL path prefix"
                 ),
             )
 
     @staticmethod
-    def _doc_slug(path: str) -> str | None:
-        """Return the document slug from a Fluid Topics reader path, else None.
+    def _path_prefix(path: str) -> str:
+        """Derive a scope path prefix from a URL path.
 
-        Reader paths look like ``/r/<lang>/<DocSlug>/<version>/<topicId>``; the
-        slug identifies the document a topic belongs to.
+        Strips the last path segment when it looks like an auto-generated leaf
+        identifier (purely numeric, a UUID, or a long hex hash — see
+        ``_LEAF_ID_RE``), then returns the remaining path with a trailing slash.
+        This ensures the prefix represents a *document family* rather than a
+        single topic page, so BFS can follow sibling topics without each one
+        needing to be individually seeded.
+
+        Examples::
+
+            /r/en-US/Release-Notes/2025-8/1001  →  /r/en-US/Release-Notes/2025-8/
+            /p/PASDashboard                     →  /p/PASDashboard/
+            /docs/api/v2                        →  /docs/api/v2/
+            /                                   →  /
         """
-        parts = [segment for segment in path.split("/") if segment]
-        if len(parts) >= 3 and parts[0] == "r":
-            return parts[2]
-        return None
+        parts = [s for s in path.split("/") if s]
+        if not parts:
+            return "/"
+        # Strip a trailing leaf-ID segment so the prefix covers the whole family.
+        if len(parts) > 1 and _LEAF_ID_RE.match(parts[-1]):
+            parts = parts[:-1]
+        return "/" + "/".join(parts) + "/"
 
     @staticmethod
     def _is_trap(parsed: ParseResult) -> bool:
-        """Return True for portal home / search / faceted-filter URLs.
+        """Return True for URLs that are clearly non-content utility pages.
 
-        These generate near-infinite permutations (or navigate away from the
-        document) and must never be followed in ``document`` scope.
+        Covers portal home pages, common authentication/account/search paths,
+        and URL patterns that generate near-infinite permutations (faceted
+        filters, excessively long query strings).  Applied only in ``document``
+        scope — ``domain`` scope follows any same-domain URL.
         """
         path = parsed.path.lower()
         query = parsed.query.lower()
+        # Portal home / empty path.
         if path in ("", "/"):
             return True
-        if path.startswith("/search"):
-            return True
+        # Common non-content path prefixes.  Match at exact segment boundary to
+        # avoid trapping pages with similar names (e.g. /searching, /tags-guide).
+        for prefix in _NON_CONTENT_PREFIXES:
+            if path == prefix or path.startswith(prefix + "/"):
+                return True
+        # Fluid Topics faceted-filter trap (near-infinite permutations).
         if "value-filters" in query:
+            return True
+        # Very long query strings are a sign of filter/sort spam.
+        if len(parsed.query) > 300:
             return True
         return False
 

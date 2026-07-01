@@ -1,4 +1,4 @@
-﻿# CI dependency set: the full runtime + test stack MINUS the heavy ML/browser
+# CI dependency set: the full runtime + test stack MINUS the heavy ML/browser
 # packages (easyocr, FlagEmbedding, playwright). Those are imported lazily and
 # are mocked throughout the test suite, so excluding them keeps CI fast and
 # deterministic. For a complete local/production install use requirements.txt.

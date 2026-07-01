@@ -1,4 +1,4 @@
-﻿"""End-to-end runtime smoke test for the Enterprise Knowledge Hub.
+"""End-to-end runtime smoke test for the Enterprise Knowledge Hub.
 
 This verifies the *live* local stack that unit/integration tests deliberately
 mock: SQL Server, Qdrant, the Ollama text and vision models, and the BGE-M3
@@ -36,11 +36,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.config import get_settings  # noqa: E402
 from app.core.logger import configure_logging  # noqa: E402
 
-# A 1x1 transparent PNG, base64-encoded (no data-URI prefix) for the vision
-# round-trip. Small enough to be trivial, valid enough for the model to accept.
+# A 64×64 solid-colour PNG, base64-encoded (no data-URI prefix).
+# The 1×1 transparent PNG used previously was rejected by qwen2.5vl with
+# "Failed to load image or audio file" because the vision encoder requires a
+# minimum resolution (patch size 14px); 64×64 satisfies that requirement.
 _TINY_PNG_B64 = (
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
-    "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeklEQVR4nO3PUQkAIBTA"
+    "wJfOYGYyoCH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0"
+    "oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa"
+    "0IAWPHYB5E7BWgv4ozIAAAAASUVORK5CYII="
 )
 
 

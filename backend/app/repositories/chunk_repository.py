@@ -103,7 +103,12 @@ class ChunkRepository:
             return []
 
         where_clauses = ["CONTAINS(c.content, :query)"]
-        params: dict[str, object] = {"limit": limit, "query": query}
+        # SQL Server CONTAINS requires a valid full-text search condition.
+        # Wrapping the query in double-quotes makes it a phrase search, which
+        # accepts any natural language input including stop words ("are", "the",
+        # etc.) that are otherwise rejected with error 7630.
+        ft_query = '"' + query.replace('"', ' ') + '"'
+        params: dict[str, object] = {"limit": limit, "query": ft_query}
         binds = []
         if allowed_classifications is not None:
             where_clauses.append("c.classification IN :classifications")
@@ -129,14 +134,16 @@ class ChunkRepository:
         try:
             rows = self._session.execute(stmt, params).all()
         except SAProgrammingError as exc:
-            # SQL Server error 7601: the table is not full-text indexed.
-            # Degrade gracefully so dense retrieval still answers; run
-            # scripts/setup_db.sql to create the FTS catalog and index.
-            if "7601" in str(exc.orig):
+            orig = str(exc.orig)
+            # 7601: FTS catalog/index missing on dbo.Chunks.
+            # 7630: Invalid full-text search condition (e.g. stop-word-only query).
+            # Both are non-fatal: degrade gracefully so dense retrieval still
+            # answers. Run scripts/setup_db.sql to enable the FTS index.
+            if "7601" in orig or "7630" in orig:
                 logger.warning(
                     "bm25_search_fts_unavailable",
                     hint=(
-                        "Full-text index missing on dbo.Chunks. "
+                        "Full-text search failed (error in condition or missing index). "
                         "Run scripts/setup_db.sql to enable BM25 retrieval."
                     ),
                 )

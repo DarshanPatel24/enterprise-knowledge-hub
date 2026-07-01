@@ -99,6 +99,9 @@ def _render_transcript() -> None:
                 st.warning(turn["content"])
             else:
                 st.markdown(turn["content"])
+                image_bytes = turn.get("image_bytes")
+                if image_bytes is not None:
+                    st.image(image_bytes, width=300)
                 confidence = turn.get("confidence")
                 if turn["role"] == "assistant" and confidence is not None:
                     st.caption(f"Confidence: {confidence:.2f}")
@@ -142,7 +145,9 @@ def _start_turn(text: str, image_bytes: bytes | None) -> None:
     """Append the user turn and start a cancellable background request."""
     image_b64 = _encode_screenshot(image_bytes) if image_bytes else None
 
-    st.session_state.chat_history.append({"role": "user", "content": text})
+    st.session_state.chat_history.append(
+        {"role": "user", "content": text, "image_bytes": image_bytes}
+    )
 
     history = [
         {"role": t["role"], "content": t["content"]}
@@ -162,38 +167,44 @@ def _start_turn(text: str, image_bytes: bytes | None) -> None:
 
 
 def _finalize_job(job: ChatJob) -> None:
-    """Append the assistant turn from a completed background job."""
+    """Append the assistant turn from a completed streaming job."""
     if job.error is not None:
         st.session_state.chat_history.append(
             {"role": "assistant", "content": job.error, "fallback_used": True}
         )
         return
-    result = job.result or {}
     st.session_state.chat_history.append(
         {
             "role": "assistant",
-            "content": result.get("answer", ""),
-            "confidence": result.get("confidence", 0.0),
-            "fallback_used": result.get("fallback_used", False),
-            "citations": result.get("citations", []),
+            "content": job.get_partial() or "",
+            "confidence": job.confidence,
+            "fallback_used": job.fallback_used,
+            "citations": job.citations,
         }
     )
 
 
 def _render_pending_job() -> None:
-    """Render the in-flight assistant bubble with a Stop button, then poll."""
+    """Render the in-flight assistant bubble with live token streaming."""
     job: ChatJob = st.session_state.chat_job
+    partial = job.get_partial()
 
     with st.chat_message("assistant"):
-        status_col, stop_col = st.columns([4, 1])
-        with status_col:
+        if partial:
+            # Live streaming: show accumulated tokens with a blinking cursor.
+            st.markdown(partial + " ▌")
+            # Citations arrive before any token (meta event), so we can show
+            # them immediately once populated.
+            if job.citations:
+                _render_citations(job.citations)
+        else:
             st.caption("Thinking…")
-        with stop_col:
-            stop = st.button(
-                "⏹ Stop",
-                use_container_width=True,
-                help="Stop generating and return to the chat.",
-            )
+        stop = st.button(
+            "⏹ Stop",
+            key="stop_streaming",
+            use_container_width=False,
+            help="Stop generating and return to the chat.",
+        )
 
     if stop:
         job.cancel()
@@ -201,7 +212,7 @@ def _render_pending_job() -> None:
         st.session_state.chat_history.append(
             {
                 "role": "assistant",
-                "content": "_Stopped._",
+                "content": partial or "_Stopped._",
                 "fallback_used": False,
                 "stopped": True,
             }
@@ -213,8 +224,8 @@ def _render_pending_job() -> None:
         _finalize_job(job)
         st.rerun()
 
-    # Still running: poll again shortly so the Stop button stays responsive.
-    time.sleep(0.4)
+    # Poll more frequently while tokens are flowing to reduce perceived latency.
+    time.sleep(0.05 if partial else 0.2)
     st.rerun()
 
 

@@ -73,12 +73,14 @@ class HybridSearchService:
             allowed_classifications=allowed_classifications,
             limit=self._dense_limit,
         )
+        logger.info("hybrid_search_dense_done")
         bm25_chunks = self._chunks.bm25_search(
             query,
             allowed_role_ids=allowed_role_ids,
             allowed_classifications=allowed_classifications,
             limit=self._bm25_limit,
         )
+        logger.info("hybrid_search_bm25_done")
 
         fused = self._rrf_fuse(dense_hits, bm25_chunks)
         if not fused:
@@ -86,7 +88,9 @@ class HybridSearchService:
             return []
 
         meta = self._build_metadata(dense_hits, bm25_chunks)
+        logger.info("hybrid_search_loading_documents")
         documents = self._load_documents(meta)
+        logger.info("hybrid_search_documents_loaded")
 
         candidates: list[SearchCandidate] = []
         for chunk_id, score in fused[:top_k]:

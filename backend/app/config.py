@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -94,21 +95,36 @@ class Settings(BaseSettings):
 
     # Ollama
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "qwen2.5"
+    ollama_model: str = "qwen2.5vl"
     ollama_vision_model: str = "qwen2.5vl"
     # How long Ollama keeps a model resident after a request (e.g. "30m",
     # "-1" to keep loaded indefinitely). Avoids costly model reloads between
     # requests, the dominant source of chat latency on shared hardware.
-    ollama_keep_alive: str = "30m"
+    ollama_keep_alive: str = "-1"
 
     # LLM generation options applied to every Ollama request. A low temperature
     # keeps answers factual and grounded for enterprise RAG.
-    llm_temperature: float = 0.1
-    llm_top_p: float = 0.9
-    llm_top_k: int = 40
-    llm_num_predict: int = 2048
-    llm_repeat_penalty: float = 1.1
-    llm_seed: int = -1
+    llm_temperature: float | None = 0.8
+    llm_top_p: float | None = 0.9
+    llm_top_k: int | None = 40
+    llm_num_predict: int | None = 2048
+    llm_repeat_penalty: float | None = 1.1
+    llm_seed: int | None = -1
+
+    @field_validator(
+        "llm_temperature",
+        "llm_top_p",
+        "llm_top_k",
+        "llm_num_predict",
+        "llm_repeat_penalty",
+        "llm_seed",
+        mode="before",
+    )
+    @classmethod
+    def _empty_str_to_none(cls, v: object) -> object:
+        if v == "":
+            return None
+        return v
 
     # CORS
     cors_allow_origins: str = "http://localhost:8501"
